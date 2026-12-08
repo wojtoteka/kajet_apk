@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,10 +50,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import wojtoteka.ovh.kajet.core.ai.AiAssistant
 import wojtoteka.ovh.kajet.core.design.component.TitleKeyboardOptions
 import wojtoteka.ovh.kajet.core.design.component.releaseFocusWithKeyboard
@@ -74,6 +78,8 @@ import wojtoteka.ovh.kajet.core.model.SpanType
 import wojtoteka.ovh.kajet.core.model.TextContent
 import wojtoteka.ovh.kajet.core.text.LocalStrings
 import wojtoteka.ovh.kajet.core.text.Strings
+import wojtoteka.ovh.kajet.core.text.charTally
+import wojtoteka.ovh.kajet.core.text.wordTally
 import wojtoteka.ovh.kajet.editor.SaveState
 import wojtoteka.ovh.kajet.editor.NoteViewModel
 import wojtoteka.ovh.kajet.editor.SaveIndicator
@@ -305,6 +311,18 @@ fun TextEditor(
 
     // Pole, w którym stoi kursor - na nim działa pasek narzędzi.
     val cursorField = if (blockMode) focusedField else field
+
+    /*
+      Licznik słów i znaków na górnym pasku: cała notatka, a przy zaznaczeniu
+      „ile z tego". Całość liczy się poza wątkiem widoku - długa notatka
+      zmienia się przy każdej literze. Zaznaczenie to kawałek jednego pola,
+      więc liczy się od ręki.
+    */
+    val noteCount by produceState<TextCount.Count?>(null, modelContent) {
+        value = withContext(Dispatchers.Default) { TextCount.of(modelContent) }
+    }
+    val inCode = blockMode && blocks.any { it.key == focusedKey && it is Block.Code }
+    val selectedCount = remember(cursorField, inCode) { TextCount.selection(cursorField, code = inCode) }
 
     /** Wiersz, w którym stoi kursor. */
     fun lineAtCursor(value: TextFieldValue): String {
@@ -659,6 +677,13 @@ fun TextEditor(
                 inCloud = inCloud,
                 live = model,
                 busy = busy,
+                tally = noteCount?.let { total ->
+                    listOf(
+                        words.wordTally(total.words, selectedCount?.words),
+                        words.charTally(total.chars, selectedCount?.chars),
+                    )
+                },
+                narrow = narrow,
                 onTitle = model::setTitle,
             )
             HorizontalRule()
@@ -833,6 +858,9 @@ private fun NoteHeader(
     inCloud: Boolean?,
     live: NoteViewModel,
     busy: String?,
+    /** Słowa i znaki; null, póki notatka nie jest policzona. */
+    tally: List<String>?,
+    narrow: Boolean,
     onTitle: (String) -> Unit,
 ) {
     val words = LocalStrings.current
@@ -860,6 +888,16 @@ private fun NoteHeader(
                 field()
             },
         )
+        if (tally != null) {
+            // Na wąskim ekranie w dwóch wierszach, żeby nie zabrać tytułu.
+            Text(
+                text = tally.joinToString(if (narrow) "\n" else " · "),
+                style = Kajet.type.meta,
+                color = Kajet.colors.muted,
+                textAlign = TextAlign.End,
+                softWrap = false,
+            )
+        }
         if (busy != null) {
             Text(busy, style = Kajet.type.meta, color = Kajet.colors.muted)
         }
