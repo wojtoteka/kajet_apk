@@ -60,6 +60,10 @@ class DictionaryAuditTest {
             assertThat(offlineWaiting(1)).contains("1 note is waiting")
             assertThat(bulkPartlyFailed(1)).isEqualTo("1 item could not be processed.")
             assertThat(notesWaiting(3)).isEqualTo("3 notes waiting to upload")
+            assertThat(wordTally(1)).isEqualTo("1 word")
+            assertThat(charTally(2)).isEqualTo("2 characters")
+            assertThat(wordTally(1, selected = 1)).isEqualTo("1 of 1 word")
+            assertThat(charTally(12_345, selected = 100)).isEqualTo("100 of 12,345 characters")
         }
     }
 
@@ -71,6 +75,18 @@ class DictionaryAuditTest {
             assertThat(notesWaiting(5)).startsWith("5 notatek czeka")
             assertThat(bulkPartlyFailed(1)).isEqualTo("Nie udało się wykonać operacji dla jednego wpisu.")
             assertThat(bulkPartlyFailed(7)).isEqualTo("Nie udało się wykonać operacji dla 7 wpisów.")
+            assertThat(wordTally(1)).isEqualTo("1 słowo")
+            assertThat(wordTally(3)).isEqualTo("3 słowa")
+            assertThat(wordTally(12)).isEqualTo("12 słów")
+            assertThat(wordTally(22)).isEqualTo("22 słowa")
+            assertThat(charTally(1)).isEqualTo("1 znak")
+            assertThat(charTally(4)).isEqualTo("4 znaki")
+            assertThat(charTally(0)).isEqualTo("0 znaków")
+            // Po „z" dopełniacz: „z 1 słowa", „z 200 znaków", nigdy „z 2 słowa".
+            assertThat(wordTally(1, selected = 1)).isEqualTo("1 z 1 słowa")
+            assertThat(wordTally(2, selected = 1)).isEqualTo("1 z 2 słów")
+            assertThat(charTally(200, selected = 100)).isEqualTo("100 z 200 znaków")
+            assertThat(charTally(12_345)).isEqualTo("12\u00A0345 znaków")
         }
     }
 }

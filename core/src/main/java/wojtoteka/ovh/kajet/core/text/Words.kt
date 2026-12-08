@@ -1093,6 +1093,52 @@ fun Strings.mapTally(nodes: Int, edges: Int): String = if (english) {
     "$nodes $nodeWord · $edges $edgeWord"
 }
 
+/**
+ * Licznik słów na pasku notatki tekstowej: „120 słów", a przy zaznaczeniu
+ * „12 z 120 słów".
+ */
+fun Strings.wordTally(total: Int, selected: Int? = null): String = if (english) {
+    tally(selected, total, if (total == 1) "word" else "words")
+} else {
+    val noun = when {
+        selected != null -> if (total == 1) "słowa" else "słów"
+        total == 1 -> "słowo"
+        total % 10 in 2..4 && total % 100 !in 12..14 -> "słowa"
+        else -> "słów"
+    }
+    tally(selected, total, noun)
+}
+
+/** To samo dla znaków: „812 znaków", „64 z 812 znaków". */
+fun Strings.charTally(total: Int, selected: Int? = null): String = if (english) {
+    tally(selected, total, if (total == 1) "character" else "characters")
+} else {
+    val noun = when {
+        selected != null -> if (total == 1) "znaku" else "znaków"
+        total == 1 -> "znak"
+        total % 10 in 2..4 && total % 100 !in 12..14 -> "znaki"
+        else -> "znaków"
+    }
+    tally(selected, total, noun)
+}
+
+private fun Strings.tally(selected: Int?, total: Int, noun: String): String {
+    val all = grouped(total)
+    return when {
+        selected == null -> "$all $noun"
+        english -> "${grouped(selected)} of $all $noun"
+        else -> "${grouped(selected)} z $all $noun"
+    }
+}
+
+/** Tysiące oddzielone: „12 345" po polsku (twardą spacją), „12,345" po angielsku. */
+private fun Strings.grouped(value: Int): String {
+    val digits = value.toString()
+    if (value < 10_000) return digits
+    val separator = if (english) ',' else ' '
+    return digits.reversed().chunked(3).joinToString(separator.toString()).reversed()
+}
+
 fun Strings.spaceUsedPercent(used: String, quota: String, percent: Int): String = if (english) {
     "$used of $quota used (${percentOf(percent)})"
 } else {
