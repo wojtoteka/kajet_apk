@@ -103,6 +103,13 @@ import wojtoteka.ovh.kajet.core.text.TabStops
 /** Zapas pod kursorem, który ma być widać przy pisaniu - mniej więcej linia. */
 private val CURSOR_MARGIN = 56.dp
 
+/**
+ * Wygląd akapitu w polu: bez znaczników, z szerokim tabulatorem, a spacje
+ * wciskane na końcu wiersza przechodzą do następnego, zamiast piętrzyć się
+ * za prawą krawędzią ([TabStops] z `wrapSpaces`).
+ */
+private fun shownAs(inlineStyle: InlineStyle): TabStops = TabStops(inlineStyle, wrapSpaces = true)
+
 /** Skróty klawiatury w polu notatki - jak w Wordzie. */
 enum class Shortcut { BOLD, ITALIC, UNDERLINE, UNDO, REDO, HARD_SPACE }
 
@@ -439,7 +446,7 @@ private fun TextBlock(
             onTextLayout = { layout ->
                 if (followCursor && hasFocus) {
                     followCursor = false
-                    val shown = TabStops(inlineStyle).filter(AnnotatedString(field.text)).offsetMapping
+                    val shown = shownAs(inlineStyle).filter(AnnotatedString(field.text)).offsetMapping
                         .originalToTransformed(field.selection.end)
                         .coerceIn(0, layout.layoutInput.text.length)
                     val cursor = layout.getCursorRect(shown)
@@ -455,7 +462,7 @@ private fun TextBlock(
             // To jest cała rzecz, dzięki której nie ma osobnego podglądu:
             // pogrubienie widać pogrubione tam, gdzie się je pisze, a surowych
             // znaczników nie widać nigdy - także pod kursorem.
-            visualTransformation = TabStops(inlineStyle),
+            visualTransformation = shownAs(inlineStyle),
             cursorBrush = SolidColor(Kajet.colors.accent),
             modifier = Modifier
                 .fillMaxWidth()
@@ -650,7 +657,7 @@ private fun CodeBlock(
                 },
                 textStyle = Kajet.type.code.copy(color = colors.text),
                 cursorBrush = SolidColor(colors.accent),
-                visualTransformation = TabStops(columns = true),
+                visualTransformation = TabStops(columns = true, wrapSpaces = true),
                 // Kod to nie zdanie: bez poprawiania słów i wielkich liter.
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
@@ -855,7 +862,7 @@ private fun TableCell(
             if (next.text != text) onText(next.text)
         },
         textStyle = style,
-        visualTransformation = TabStops(inlineStyle),
+        visualTransformation = shownAs(inlineStyle),
         cursorBrush = SolidColor(Kajet.colors.accent),
         modifier = modifier
             .heightIn(min = 44.dp)

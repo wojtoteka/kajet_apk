@@ -806,7 +806,7 @@ fun TextEditor(
                         },
                         textStyle = Kajet.type.code.copy(color = colors.text),
                         cursorBrush = SolidColor(colors.accent),
-                        visualTransformation = TabStops(columns = true),
+                        visualTransformation = TabStops(columns = true, wrapSpaces = true),
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
