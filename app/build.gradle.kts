@@ -16,8 +16,8 @@ android {
         applicationId = "wojtoteka.ovh.kajet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 53
-        versionName = "26.12.01"
+        versionCode = 54
+        versionName = "26.12.02"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
