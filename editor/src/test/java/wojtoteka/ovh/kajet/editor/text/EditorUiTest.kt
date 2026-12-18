@@ -159,8 +159,14 @@ class EditorUiTest {
     private fun field(index: Int = 0): SemanticsNodeInteraction =
         rule.onAllNodes(hasSetTextAction())[index]
 
+    /**
+     * Tekst pola tak, jak go widać. Druga i dalsze spacje z ciągu idą na ekran
+     * jako twarda spacja ze znakiem łamania wiersza (TabStops.wrapSpaces) -
+     * wyglądają jak jedna zwykła spacja, więc tak je tu czytamy.
+     */
     private fun shown(index: Int = 0): String =
         field(index).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+            .replace("\u00A0\u200B", " ")
 
     private fun fieldCount(): Int = rule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size
 
