@@ -28,11 +28,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,9 +44,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -145,20 +154,66 @@ fun KajetTextField(
     modifier: Modifier = Modifier,
     autoFocus: Boolean = false,
     singleLine: Boolean = true,
+    /** Cała dotychczasowa treść od razu zaznaczona - nowa nazwa ją zastępuje. */
+    selectAll: Boolean = false,
+    /**
+     * „Gotowe" na klawiaturze (i Enter na podpiętej) robi to, co główny
+     * przycisk okna. Wcześniej tylko chowało klawiaturę, a do przycisku
+     * trzeba było jeszcze sięgnąć palcem.
+     */
+    onDone: (() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
+    /*
+      Kursor na końcu (albo całość zaznaczona), a nie na początku: pole na
+      samych napisach stawiało kursor przed pierwszą literą, więc dopisanie
+      czegoś do nazwy zaczynało się od szukania jej końca. Treść zawsze idzie
+      z [value], tu trzymamy tylko zaznaczenie.
+    */
+    var field by remember {
+        mutableStateOf(
+            TextFieldValue(value, if (selectAll) TextRange(0, value.length) else TextRange(value.length)),
+        )
+    }
+    /*
+      Część klawiatur ekranowych wysyła przy „Gotowe" także klawisz Enter.
+      Dwa wywołania tuż po sobie założyłyby dwie notatki - drugie odpada.
+    */
+    var lastDone by remember { mutableLongStateOf(0L) }
+    val done: () -> Unit = {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastDone > 600L) {
+            lastDone = now
+            onDone?.invoke()
+        }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SectionLabel(label)
         BasicTextField(
-            value = value,
-            onValueChange = onChange,
+            value = field.copy(text = value),
+            onValueChange = { next ->
+                field = next
+                if (next.text != value) onChange(next.text)
+            },
             singleLine = singleLine,
             textStyle = Kajet.type.body.copy(color = Kajet.colors.text),
             cursorBrush = SolidColor(Kajet.colors.accent),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (onDone != null) done() else defaultKeyboardAction(ImeAction.Done)
+                },
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
+                // Enter z klawiatury podpiętej do tabletu - to samo co „Gotowe".
+                .onPreviewKeyEvent { event ->
+                    val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                    if (onDone == null || !singleLine || !enter) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyDown) done()
+                    true
+                }
                 .padding(vertical = 8.dp),
         )
         HorizontalRule(color = Kajet.colors.muted.copy(alpha = 0.5f))
@@ -179,7 +234,13 @@ fun NewFolderDialog(
     var icon by remember { mutableStateOf(FolderIcon.FOLDER) }
 
     KajetDialog(words.newFolder, onClose) {
-        KajetTextField(name, { name = it }, words.folderName, autoFocus = true)
+        KajetTextField(
+            value = name,
+            onChange = { name = it },
+            label = words.folderName,
+            autoFocus = true,
+            onDone = { if (name.isNotBlank()) onCreate(name, color.id, icon.id) },
+        )
         NameOnDisk(name)
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -304,18 +365,27 @@ fun NewNoteDialog(
     onCreate: (title: String, kind: NoteKind, mode: PageMode, background: PageBackground) -> Unit,
     defaultMode: PageMode,
     defaultBackground: PageBackground,
+    /** Rodzaj ostatnio założonej notatki; bez niego tablet - odręczna, telefon - tekstowa. */
+    lastKind: NoteKind? = null,
 ) {
     val words = LocalStrings.current
     var title by remember { mutableStateOf("") }
     val narrowPhone = LocalConfiguration.current.screenWidthDp < 600
     var kind by remember {
-        mutableStateOf(if (narrowPhone) NoteKind.TEXT else NoteKind.HANDWRITTEN)
+        mutableStateOf(lastKind ?: if (narrowPhone) NoteKind.TEXT else NoteKind.HANDWRITTEN)
     }
     var mode by remember { mutableStateOf(defaultMode) }
     var background by remember { mutableStateOf(defaultBackground) }
 
     KajetDialog(words.newNote, onClose, width = 520) {
-        KajetTextField(title, { title = it }, words.titleLabel, autoFocus = true)
+        // Tytuł i Enter - i notatka już jest; rodzaj zostaje z ostatniego razu.
+        KajetTextField(
+            value = title,
+            onChange = { title = it },
+            label = words.titleLabel,
+            autoFocus = true,
+            onDone = { onCreate(title.ifBlank { words.untitled }, kind, mode, background) },
+        )
         NameOnDisk(title)
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -410,7 +480,13 @@ fun NewFileDialog(
     var language by remember { mutableStateOf(CodeLanguage.PYTHON) }
 
     KajetDialog(words.newCodeFile, onClose, width = 520) {
-        KajetTextField(name, { name = it }, words.fileName, autoFocus = true)
+        KajetTextField(
+            value = name,
+            onChange = { name = it },
+            label = words.fileName,
+            autoFocus = true,
+            onDone = { onCreate(name.ifBlank { words.defaultFileName }, language) },
+        )
         NameOnDisk(name)
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -464,7 +540,14 @@ fun RenameDialog(
     val words = LocalStrings.current
     var name by remember { mutableStateOf(current) }
     KajetDialog(words.rename, onClose) {
-        KajetTextField(name, { name = it }, words.newName, autoFocus = true)
+        KajetTextField(
+            value = name,
+            onChange = { name = it },
+            label = words.newName,
+            autoFocus = true,
+            selectAll = true,
+            onDone = { if (name.isNotBlank()) onSave(name) },
+        )
         NameOnDisk(name)
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
