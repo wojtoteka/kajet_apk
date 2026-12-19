@@ -43,6 +43,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -297,6 +310,45 @@ fun HandwritingEditor(
             top += sheet.height + StrokeCanvas.PAGE_GAP
         }
     }
+    /*
+      Klawiatura podpięta do tabletu: Ctrl+Z / Ctrl+Y (i Ctrl+Shift+Z) cofają
+      i ponawiają, Ctrl+C / X / V i Delete działają na zaznaczeniu lassem,
+      Esc je zdejmuje, Ctrl+S zapisuje - jak na stronie. Ekran trzyma
+      skupienie, gdy nic się nie pisze; w tytule i w polu tekstowym klawisze
+      należą do nich (stąd sprawdzanie, czy skupienie ma sam ekran).
+    */
+    val keyFocus = remember { FocusRequester() }
+    var keysHere by remember { mutableStateOf(false) }
+    LaunchedEffect(editedBox, tool) {
+        if (editedBox == null) runCatching { keyFocus.requestFocus() }
+    }
+    val onKey: (KeyEvent) -> Boolean = handler@{ event ->
+        if (event.type != KeyEventType.KeyDown || !keysHere) return@handler false
+        val ctrl = event.isCtrlPressed || event.isMetaPressed
+        val canEdit = !readOnly
+        when {
+            ctrl && event.key == Key.Z && canEdit -> if (event.isShiftPressed) model.redo() else model.undo()
+            ctrl && event.key == Key.Y && canEdit -> model.redo()
+            ctrl && event.key == Key.S -> model.saveNow()
+            ctrl && event.key == Key.C && selected.isNotEmpty() -> model.copySelection()
+            ctrl && event.key == Key.X && selected.isNotEmpty() -> model.cutSelection()
+            ctrl && event.key == Key.V && canEdit && clipboard.isNotEmpty() -> onPaste()
+            !ctrl && (event.key == Key.Delete || event.key == Key.Backspace) && canEdit -> when {
+                selected.isNotEmpty() -> model.deleteSelection()
+                selectedShape != null -> model.removeSelectedShape()
+                else -> return@handler false
+            }
+            event.key == Key.Escape && (selected.isNotEmpty() || selectedShape != null) -> model.deselect()
+            else -> return@handler false
+        }
+        true
+    }
+    val keyboard = Modifier
+        .onKeyEvent(onKey)
+        .onFocusChanged { keysHere = it.isFocused }
+        .focusRequester(keyFocus)
+        .focusable()
+
     val onColorPanel = { penPanel = !penPanel; settingsPanel = false }
     val onSettingsPanel = { settingsPanel = !settingsPanel; penPanel = false }
     val penColor = Color(
@@ -567,7 +619,7 @@ fun HandwritingEditor(
     }
 
     if (narrow) {
-        Column(Modifier.fillMaxSize().background(colors.desk)) {
+        Column(Modifier.fillMaxSize().background(colors.desk).then(keyboard)) {
             TopBar(
                 title = document?.title.orEmpty(),
                 state = saveState,
@@ -618,7 +670,7 @@ fun HandwritingEditor(
             )
         }
     } else {
-        Row(Modifier.fillMaxSize().background(colors.desk)) {
+        Row(Modifier.fillMaxSize().background(colors.desk).then(keyboard)) {
             // Szyna narzędzi; leworęczni przestawiają ją w ustawieniach na prawo.
             val rail: @Composable () -> Unit = {
                 DrawingRail(
