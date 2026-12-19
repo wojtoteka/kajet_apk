@@ -75,6 +75,7 @@ import wojtoteka.ovh.kajet.core.design.component.ToolPanel
 import wojtoteka.ovh.kajet.core.design.component.IconToggle
 import wojtoteka.ovh.kajet.core.design.component.SecondaryButton
 import wojtoteka.ovh.kajet.core.design.component.SettingSlider
+import wojtoteka.ovh.kajet.core.design.component.SizeField
 import wojtoteka.ovh.kajet.core.design.component.SegmentedChoice
 import wojtoteka.ovh.kajet.core.design.component.marginRule
 import wojtoteka.ovh.kajet.core.design.icon.KajetIcons
@@ -1629,11 +1630,12 @@ private fun TextBoxFormatBar(
             IconAction(KajetIcons.Minus, words.smallerText, {
                 onChange { it.copy(fontSize = (it.fontSize - 2f).coerceAtLeast(6f)) }
             }, touchTarget = compact)
-            Text(
-                text = "${box.fontSize.roundToInt()}",
-                style = Kajet.type.label,
-                color = Kajet.colors.text,
-                modifier = Modifier.width(28.dp),
+            // Liczbę da się też wpisać - z 14 do 40 bez trzynastu stuknięć.
+            SizeField(
+                value = box.fontSize.roundToInt(),
+                range = 6..96,
+                onChange = { size -> onChange { it.copy(fontSize = size.toFloat()) } },
+                description = words.fontSize,
             )
             IconAction(KajetIcons.Plus, words.largerText, {
                 onChange { it.copy(fontSize = (it.fontSize + 2f).coerceAtMost(96f)) }
