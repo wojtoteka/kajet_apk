@@ -412,13 +412,13 @@ object PdfExport {
 
         drawText(canvas, title, 40f, 36f, A4_HEIGHT - 80f, 18f, PaperInk.INK, true)
 
-        val nodes = PdfMarkdown.visibleNodes(map)
+        // Na kartkę idzie cała mapa: węzłów nie da się już chować.
+        val nodes = map.nodes
         if (nodes.isEmpty()) {
             pdf.finishPage(page)
             return
         }
 
-        val visibleIds = PdfMarkdown.visibleIds(map)
         val minX = nodes.minOf { it.x }
         val minY = nodes.minOf { it.y }
         val maxX = nodes.maxOf { it.x + it.width }
@@ -440,7 +440,6 @@ object PdfExport {
         }
         val byId = nodes.associateBy { it.id }
         for (edge in map.edges) {
-            if (edge.fromId !in visibleIds || edge.toId !in visibleIds) continue
             val from = byId[edge.fromId] ?: continue
             val to = byId[edge.toId] ?: continue
             canvas.drawLine(

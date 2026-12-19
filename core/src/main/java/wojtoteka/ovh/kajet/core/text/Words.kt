@@ -475,11 +475,9 @@ interface Strings {
     val tapTwiceToType: String
     val dragToConnect: String
     val dragToResize: String
-    val expandBranch: String
-    val collapseBranch: String
     val selectedNode: String
-    val hideSettings: String
-    val showMoreSettings: String
+    val collapsePanel: String
+    val expandPanel: String
     val nodeText: String
     val typeNodeText: String
     val textLabel: String
@@ -2041,11 +2039,9 @@ object PolishStrings : Strings {
     override val tapTwiceToType = "Dotknij dwa razy, aby wpisać"
     override val dragToConnect = "Przeciągnij, żeby połączyć z innym węzłem"
     override val dragToResize = "Przeciągnij, żeby zmienić rozmiar węzła"
-    override val expandBranch = "Rozwiń gałąź"
-    override val collapseBranch = "Zwiń gałąź"
     override val selectedNode = "Wybrany węzeł"
-    override val hideSettings = "Schowaj ustawienia"
-    override val showMoreSettings = "Pokaż więcej ustawień"
+    override val collapsePanel = "Zwiń okienko"
+    override val expandPanel = "Rozwiń okienko"
     override val nodeText = "Tekst węzła"
     override val typeNodeText = "Wpisz treść węzła"
     override val textLabel = "Pismo"
@@ -2854,11 +2850,9 @@ object EnglishStrings : Strings {
     override val tapTwiceToType = "Double-tap to type"
     override val dragToConnect = "Drag to connect to another node"
     override val dragToResize = "Drag to resize the node"
-    override val expandBranch = "Expand the branch"
-    override val collapseBranch = "Collapse the branch"
     override val selectedNode = "Selected node"
-    override val hideSettings = "Hide the settings"
-    override val showMoreSettings = "Show more settings"
+    override val collapsePanel = "Collapse the panel"
+    override val expandPanel = "Expand the panel"
     override val nodeText = "Node text"
     override val typeNodeText = "Type what goes in the node"
     override val textLabel = "Text"

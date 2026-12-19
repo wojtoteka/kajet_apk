@@ -412,6 +412,11 @@ data class MindNode(
     val italic: Boolean = false,
     val align: NoteAlign = NoteAlign.CENTER,
     val textColor: Int = 0,
+    /*
+      Dawne zwijanie gałęzi. Aplikacja go już nie czyta - każdy węzeł stoi
+      zawsze na planszy - ale pole zostaje, żeby zapis przechodził przez
+      telefon bez strat.
+    */
     val collapsed: Boolean = false,
 )
 

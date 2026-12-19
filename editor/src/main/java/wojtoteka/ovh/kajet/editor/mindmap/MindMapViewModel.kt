@@ -423,14 +423,6 @@ class MindMapViewModel(
         updateNode(id) { it.copy(ink = emptyList()) }
     }
 
-    fun toggleCollapsed(id: String) {
-        change(
-            map.copy(
-                nodes = map.nodes.map { if (it.id == id) it.copy(collapsed = !it.collapsed) else it },
-            ),
-        )
-    }
-
     fun removeNode(id: String) {
         change(
             map.copy(

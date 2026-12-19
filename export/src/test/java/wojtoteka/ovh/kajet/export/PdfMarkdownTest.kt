@@ -5,8 +5,6 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import wojtoteka.ovh.kajet.core.design.FolderColor
 import wojtoteka.ovh.kajet.core.design.InkPalette
-import wojtoteka.ovh.kajet.core.model.MindEdge
-import wojtoteka.ovh.kajet.core.model.MindMapContent
 import wojtoteka.ovh.kajet.core.model.MindNode
 import wojtoteka.ovh.kajet.core.model.NodeShape
 import wojtoteka.ovh.kajet.core.model.NoteAlign
@@ -121,26 +119,6 @@ class PdfMarkdownTest {
         val oval = MindNode(id = "n", x = 0f, y = 0f, width = 80f, height = 40f, shape = NodeShape.OVAL)
         assertThat(PdfMarkdown.cornerRadius(oval)).isEqualTo(20f)
         assertThat(PdfMarkdown.cornerRadius(oval.copy(shape = NodeShape.RECTANGLE))).isEqualTo(3f)
-    }
-
-    @Test
-    fun `zwinieta galaz nie idzie na kartke`() {
-        val map = MindMapContent(
-            nodes = listOf(
-                MindNode(id = "korzen", x = 0f, y = 0f, text = "Ruch"),
-                MindNode(id = "a", x = 10f, y = 0f, text = "Predkosc", collapsed = true),
-                MindNode(id = "a1", x = 20f, y = 0f, text = "Srednia"),
-                MindNode(id = "b", x = 0f, y = 10f, text = "Przyspieszenie"),
-            ),
-            edges = listOf(
-                MindEdge("e1", "korzen", "a"),
-                MindEdge("e2", "korzen", "b"),
-                MindEdge("e3", "a", "a1"),
-            ),
-        )
-        val visible = PdfMarkdown.visibleNodes(map).map { it.id }
-        assertThat(visible).containsExactly("korzen", "a", "b")
-        assertThat(PdfMarkdown.visibleIds(map)).doesNotContain("a1")
     }
 
     @Test

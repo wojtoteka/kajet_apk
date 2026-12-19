@@ -81,30 +81,8 @@ class MindMapLayoutTest {
     }
 
     @Test
-    fun `zwiniety wezel chowa swoje dzieci`() {
-        val withCollapsed = map().let { old ->
-            old.copy(nodes = old.nodes.map { if (it.id == "a") it.copy(collapsed = true) else it })
-        }
-        val visible = MindMapLayout.visible(withCollapsed)
-        assertThat(visible).contains("a")
-        assertThat(visible).doesNotContain("a1")
-        assertThat(visible).contains("b")
-    }
-
-    @Test
-    fun `bez zwijania widac wszystko`() {
-        assertThat(MindMapLayout.visible(map())).hasSize(4)
-    }
-
-    @Test
     fun `pusta mapa nie wywala ukladania`() {
         assertThat(MindMapLayout.arrange(MindMapContent()).nodes).isEmpty()
-    }
-
-    @Test
-    fun `wezel bez dzieci nie dostaje strzalki zwijania`() {
-        assertThat(MindMapLayout.hasChildren(map(), "b")).isFalse()
-        assertThat(MindMapLayout.hasChildren(map(), "korzen")).isTrue()
     }
 
     @Test

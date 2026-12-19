@@ -39,11 +39,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -204,6 +207,17 @@ fun MindMapEditor(
         460.dp
     }
 
+    /*
+      Okienko węzła zwija się strzałką w nagłówku do samego paska.
+
+      Strzałka otwierała dotąd tylko „więcej ustawień", a samo okienko
+      zostawało: na telefonie zakrywało prawie połowę planszy i nie dało się
+      go zabrać inaczej niż odznaczając węzeł. Zwinięte zostaje zwinięte
+      także po wybraniu innego węzła - kto je schował, chce widzieć mapę.
+    */
+    var panelOpen by rememberSaveable { mutableStateOf(true) }
+    val panelSpace = if (panelOpen) panelHeight else COLLAPSED_PANEL
+
     val density = LocalDensity.current
 
     /*
@@ -251,13 +265,13 @@ fun MindMapEditor(
       z niej zostało. Gdy widać go w całości, nic się nie dzieje: przesuwanie
       mapy przy każdym dotknięciu byłoby gorsze od zasłoniętego węzła.
     */
-    LaunchedEffect(selected, narrow, boardSize) {
+    LaunchedEffect(selected, narrow, boardSize, panelOpen) {
         if (!narrow) return@LaunchedEffect
         val id = selected ?: return@LaunchedEffect
         val node = map?.nodes?.firstOrNull { it.id == id } ?: return@LaunchedEffect
         if (boardSize.height == 0) return@LaunchedEffect
 
-        val free = boardSize.height - with(density) { panelHeight.toPx() }
+        val free = boardSize.height - with(density) { panelSpace.toPx() }
         if (free <= 0f) return@LaunchedEffect
 
         val top = (node.y - offsetY) * zoom
@@ -279,8 +293,6 @@ fun MindMapEditor(
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-
-    val visible = remember(map) { map?.let { MindMapLayout.visible(it) } ?: emptySet() }
 
     /*
       Tematy główne: węzły, do których nie prowadzi żadna linia. Na planszy
@@ -406,8 +418,7 @@ fun MindMapEditor(
                 icon = KajetIcons.FitToView,
                 description = words.fitWholeMap,
                 onClick = {
-                    // Obwiednia widocznych węzłów; zwinięte gałęzie zostają poza rachunkiem.
-                    val shown = map?.nodes?.filter { it.id in visible }.orEmpty()
+                    val shown = map?.nodes.orEmpty()
                     if (shown.isEmpty() || boardSize.width == 0 || boardSize.height == 0) {
                         offsetX = 0f
                         offsetY = 0f
@@ -514,7 +525,6 @@ fun MindMapEditor(
                         for (edge in map.edges) {
                             val from = byId[edge.fromId] ?: continue
                             val to = byId[edge.toId] ?: continue
-                            if (from.id !in visible || to.id !in visible) continue
                             val picked = edge.id == selectedEdge
                             drawEdge(
                                 from = from,
@@ -531,21 +541,6 @@ fun MindMapEditor(
                                 thick = picked,
                             )
                         }
-                        // Podpisy pisane rysikiem
-                        for (node in map.nodes) {
-                            if (node.id !in visible || node.ink.isEmpty()) continue
-                            drawStrokes(
-                                strokes = node.ink,
-                                color = nodeColor(node, colors.isDark),
-                                offset = Offset(
-                                    (node.x - offsetX) * zoom,
-                                    (node.y - offsetY) * zoom,
-                                ),
-                                scale = zoom,
-                                width = 2f * zoom,
-                            )
-                        }
-
                         // Linia ciągnięta palcem. Przerywana, bo jeszcze jej nie ma
                         // w mapie: dopiero powstanie, gdy palec puści.
                         dragged?.let { line ->
@@ -571,7 +566,7 @@ fun MindMapEditor(
                         }
                     }
 
-                    map.nodes.filter { it.id in visible }.forEach { node ->
+                    map.nodes.forEach { node ->
                         NodeOnBoard(
                             node = node,
                             offsetX = offsetX,
@@ -581,19 +576,12 @@ fun MindMapEditor(
                             edited = edited == node.id,
                             root = node.id in roots,
                             connectTarget = dragged?.targetId == node.id,
-                            hasChildren = MindMapLayout.hasChildren(map, node.id),
-                            hiddenCount = if (node.collapsed) {
-                                MindMapLayout.hiddenDescendants(map, node.id)
-                            } else {
-                                0
-                            },
                             onSelect = { model.select(node.id) },
                             onEdit = { model.edit(node.id) },
                             onText = { model.setText(node.id, it) },
                             onDragStart = model::startDragging,
                             onDrag = { dx, dy -> model.moveNode(node.id, dx / zoom, dy / zoom) },
                             onDragEnd = model::finishDragging,
-                            onCollapse = { model.toggleCollapsed(node.id) },
                             onResizeStart = model::startDragging,
                             // Rozmiar bierzemy z modelu, a nie ze zrzutu w tym lambda:
                             // w trakcie ciągnięcia węzeł rośnie z każdą klatką.
@@ -702,7 +690,7 @@ fun MindMapEditor(
                             start = 12.dp,
                             end = 12.dp,
                             top = 12.dp,
-                            bottom = if (narrow && selected != null) panelHeight + 12.dp else 12.dp,
+                            bottom = if (narrow && selected != null) panelSpace + 12.dp else 12.dp,
                         )
                         .background(colors.sheet.copy(alpha = 0.94f), RoundedCornerShape(Kajet.dimens.corner))
                         .border(1.dp, colors.line, RoundedCornerShape(Kajet.dimens.corner))
@@ -746,6 +734,8 @@ fun MindMapEditor(
                             recentColors = recentColors,
                             narrow = narrow,
                             panelHeight = panelHeight,
+                            open = panelOpen,
+                            onOpenChange = { panelOpen = it },
                             // Na wąskim ekranie panel wisi na dole całą szerokością,
                             // żeby nie zasłaniał planszy stojąc na jej środku.
                             modifier = if (narrow) {
@@ -879,6 +869,9 @@ private const val EDGE_TOUCH_REACH = 22f
 /** Oddech wokół mapy przy zmieszczeniu jej całej w oknie. */
 private const val FIT_PAD = 40f
 
+/** Wysokość zwiniętego okienka węzła: nagłówek ze strzałką i wyściółka. */
+private val COLLAPSED_PANEL = 70.dp
+
 @Composable
 private fun NodeOnBoard(
     node: MindNode,
@@ -890,15 +883,12 @@ private fun NodeOnBoard(
     /** Temat główny - bez linii prowadzącej do niego. */
     root: Boolean,
     connectTarget: Boolean,
-    hasChildren: Boolean,
-    hiddenCount: Int,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
     onText: (String) -> Unit,
     onDragStart: () -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
-    onCollapse: () -> Unit,
     onResizeStart: () -> Unit,
     onResize: (Float, Float) -> Unit,
     onResizeEnd: () -> Unit,
@@ -954,6 +944,20 @@ private fun NodeOnBoard(
                     color = if (connectTarget) colors.accent else color,
                     shape = shape,
                 )
+                /*
+                  Podpis rysikiem - w węźle, NAD jego tłem.
+
+                  Kreski rysowała plansza pod węzłami, a węzeł ma pełne tło,
+                  więc podpis znikał pod nim: widać było tylko, że węzeł
+                  urósł. Kreski są w jednostkach węzła (MindMapInk.fitted),
+                  więc wystarczy je przeskalować - jak na stronie, w barwie
+                  węzła i grubości 2.
+                */
+                .drawBehind {
+                    if (node.ink.isNotEmpty()) {
+                        drawStrokes(strokes = node.ink, color = color, scale = zoom, width = 2f * zoom)
+                    }
+                }
                 .pointerInput(node.id) {
                     detectTapGestures(
                         onTap = { onSelect() },
@@ -1111,41 +1115,6 @@ private fun NodeOnBoard(
                     },
             )
         }
-
-        if (hasChildren) {
-            val chevron = (22f * zoom).coerceIn(18f, 34f)
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset { IntOffset(0, (height / 2f).roundToInt() + 2) }
-                    .size(with(density) { chevron.toDp() })
-                    .background(colors.sheet, RoundedCornerShape(percent = 50))
-                    .border(1.dp, color, RoundedCornerShape(percent = 50))
-                    .clickable(onClickLabel = if (node.collapsed) words.expandBranch else words.collapseBranch, onClick = onCollapse),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (node.collapsed) KajetIcons.ArrowRight else KajetIcons.ArrowDown,
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-            // Zwinięta gałąź zdradza obok chevrona, ile węzłów siedzi w środku.
-            if (node.collapsed && hiddenCount > 0) {
-                Text(
-                    text = "$hiddenCount",
-                    style = Kajet.type.meta,
-                    color = colors.muted,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset { IntOffset(chevron.roundToInt() + 6, (height / 2f).roundToInt() + 2) }
-                        .background(colors.sheet, RoundedCornerShape(percent = 50))
-                        .border(1.dp, color, RoundedCornerShape(percent = 50))
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                )
-            }
-        }
     }
 }
 
@@ -1161,6 +1130,9 @@ private fun NodePanel(
     narrow: Boolean,
     /** Liczona przez planszę, bo ona odsuwa spod panelu zaznaczony węzeł. */
     panelHeight: Dp,
+    /** Zwinięte okienko to sam nagłówek ze strzałką. */
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
     modifier: Modifier,
     onText: (String) -> Unit,
     onShape: (NodeShape) -> Unit,
@@ -1183,7 +1155,6 @@ private fun NodePanel(
     val colors = Kajet.colors
     var nodeColourPicker by remember { mutableStateOf(false) }
     var textColourPicker by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
 
     // Na telefonie panel wisi na dole całą szerokością i nie przerasta
     // połowy ekranu, na tablecie stoi jak dotąd w rogu planszy.
@@ -1197,186 +1168,163 @@ private fun NodePanel(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel(words.selectedNode, modifier = Modifier.weight(1f))
-            IconAction(
-                icon = if (expanded) KajetIcons.ArrowDown else KajetIcons.ArrowRight,
-                description = if (expanded) words.hideSettings else words.showMoreSettings,
-                onClick = { expanded = !expanded },
-                iconSize = 16.dp,
-                touchTarget = 32.dp,
-            )
-        }
-
-        /*
-          Podpis rysikiem na samej górze panelu, z napisem.
-
-          Stał na dole, pod pismem, barwami i połączeniami - na telefonie
-          trzeba było przewinąć panel, żeby go w ogóle zobaczyć, a na pasku
-          była sama ikona pióra. Na stronie podpis leży w pasku nad węzłem,
-          zawsze na wierzchu; tu tak samo. Obok zdjęcie podpisu, gdy jest -
-          wcześniej nie dało się go usunąć inaczej niż razem z węzłem.
-        */
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SecondaryButton(words.inkLabel, onInkLabel, icon = KajetIcons.Pen)
-            if (node.ink.isNotEmpty()) {
-                SecondaryButton(words.removeInkLabel, onRemoveInk, icon = KajetIcons.Eraser)
-            }
-        }
-
-        // Treść węzła da się poprawić tutaj, bez celowania w mały napis na planszy.
-        SectionLabel(words.nodeText)
-        BasicTextField(
-            value = node.text,
-            onValueChange = { onText(it.take(500)) },
-            textStyle = Kajet.type.body.copy(color = colors.text),
-            cursorBrush = SolidColor(colors.accent),
-            modifier = Modifier
+        // Cały nagłówek zwija i rozwija okienko, nie tylko mała strzałka.
+        Row(
+            Modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp, max = 120.dp)
-                .padding(vertical = 4.dp),
-            decorationBox = { field ->
-                if (node.text.isEmpty()) {
-                    Text(words.typeNodeText, style = Kajet.type.body, color = colors.muted)
-                }
-                field()
-            },
-        )
-        HorizontalRule(color = colors.muted.copy(alpha = 0.5f))
-
-        SectionLabel(words.textLabel)
-        SegmentedChoice(
-            options = NoteFont.entries,
-            selected = node.font,
-            name = { it.label(words) },
-            onSelect = onFont,
-        )
-
-        /*
-          Wielkość pisma: A−, liczba do wpisania, A+ - jak na stronie.
-          Suwak trafiał w liczbę dopiero za którymś razem i każdy mijany
-          rozmiar wpisywał do historii osobny krok cofania.
-        */
-        val pointSize = node.fontSize.roundToInt()
-        val sizes = MindMapSizes.MIN_FONT_SIZE.roundToInt()..MindMapSizes.MAX_FONT_SIZE.roundToInt()
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = words.fontSize,
-                style = Kajet.type.label,
-                color = colors.text,
-                modifier = Modifier.weight(1f),
-            )
+                .focusProperties { canFocus = false }
+                .clickable(
+                    onClickLabel = if (open) words.collapsePanel else words.expandPanel,
+                    role = Role.Button,
+                ) { onOpenChange(!open) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionLabel(words.selectedNode, modifier = Modifier.weight(1f))
+            // Strzałka w dół zwija okienko ku krawędzi, w górę je wyciąga.
             IconAction(
-                icon = KajetIcons.Minus,
-                description = words.smallerText,
-                onClick = { onFontSize((pointSize - 1).coerceIn(sizes).toFloat()) },
-                enabled = pointSize > sizes.first,
-                iconSize = 18.dp,
-                touchTarget = 40.dp,
-            )
-            SizeField(
-                value = pointSize,
-                range = sizes,
-                onChange = { onFontSize(it.toFloat()) },
-                description = words.fontSize,
-            )
-            IconAction(
-                icon = KajetIcons.Plus,
-                description = words.largerText,
-                onClick = { onFontSize((pointSize + 1).coerceIn(sizes).toFloat()) },
-                enabled = pointSize < sizes.last,
-                iconSize = 18.dp,
+                icon = KajetIcons.ArrowDown,
+                description = if (open) words.collapsePanel else words.expandPanel,
+                onClick = { onOpenChange(!open) },
+                modifier = Modifier.rotate(if (open) 0f else 180f),
+                iconSize = 20.dp,
                 touchTarget = 40.dp,
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IconToggle(
-                icon = KajetIcons.Bold,
-                description = words.bold,
-                checked = node.bold,
-                onCheckedChange = onBold,
+        if (open) {
+            /*
+              Podpis rysikiem na samej górze panelu, z napisem.
+
+              Stał na dole, pod pismem, barwami i połączeniami - na telefonie
+              trzeba było przewinąć panel, żeby go w ogóle zobaczyć, a na pasku
+              była sama ikona pióra. Na stronie podpis leży w pasku nad węzłem,
+              zawsze na wierzchu; tu tak samo. Obok zdjęcie podpisu, gdy jest -
+              wcześniej nie dało się go usunąć inaczej niż razem z węzłem.
+            */
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SecondaryButton(words.inkLabel, onInkLabel, icon = KajetIcons.Pen)
+                if (node.ink.isNotEmpty()) {
+                    SecondaryButton(words.removeInkLabel, onRemoveInk, icon = KajetIcons.Eraser)
+                }
+            }
+
+            // Treść węzła da się poprawić tutaj, bez celowania w mały napis na planszy.
+            SectionLabel(words.nodeText)
+            BasicTextField(
+                value = node.text,
+                onValueChange = { onText(it.take(500)) },
+                textStyle = Kajet.type.body.copy(color = colors.text),
+                cursorBrush = SolidColor(colors.accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp, max = 120.dp)
+                    .padding(vertical = 4.dp),
+                decorationBox = { field ->
+                    if (node.text.isEmpty()) {
+                        Text(words.typeNodeText, style = Kajet.type.body, color = colors.muted)
+                    }
+                    field()
+                },
             )
-            IconToggle(
-                icon = KajetIcons.Italic,
-                description = words.italic,
-                checked = node.italic,
-                onCheckedChange = onItalic,
+            HorizontalRule(color = colors.muted.copy(alpha = 0.5f))
+
+            SectionLabel(words.textLabel)
+            SegmentedChoice(
+                options = NoteFont.entries,
+                selected = node.font,
+                name = { it.label(words) },
+                onSelect = onFont,
             )
-            Box(Modifier.width(8.dp))
-            NoteAlign.entries.forEach { align ->
+
+            /*
+              Wielkość pisma: A−, liczba do wpisania, A+ - jak na stronie.
+              Suwak trafiał w liczbę dopiero za którymś razem i każdy mijany
+              rozmiar wpisywał do historii osobny krok cofania.
+            */
+            val pointSize = node.fontSize.roundToInt()
+            val sizes = MindMapSizes.MIN_FONT_SIZE.roundToInt()..MindMapSizes.MAX_FONT_SIZE.roundToInt()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = words.fontSize,
+                    style = Kajet.type.label,
+                    color = colors.text,
+                    modifier = Modifier.weight(1f),
+                )
                 IconAction(
-                    icon = when (align) {
-                        NoteAlign.LEFT -> KajetIcons.AlignLeft
-                        NoteAlign.CENTER -> KajetIcons.AlignCentre
-                        NoteAlign.RIGHT -> KajetIcons.AlignRight
-                    },
-                    description = align.label(words),
-                    onClick = { onAlign(align) },
-                    selected = node.align == align,
+                    icon = KajetIcons.Minus,
+                    description = words.smallerText,
+                    onClick = { onFontSize((pointSize - 1).coerceIn(sizes).toFloat()) },
+                    enabled = pointSize > sizes.first,
+                    iconSize = 18.dp,
+                    touchTarget = 40.dp,
+                )
+                SizeField(
+                    value = pointSize,
+                    range = sizes,
+                    onChange = { onFontSize(it.toFloat()) },
+                    description = words.fontSize,
+                )
+                IconAction(
+                    icon = KajetIcons.Plus,
+                    description = words.largerText,
+                    onClick = { onFontSize((pointSize + 1).coerceIn(sizes).toFloat()) },
+                    enabled = pointSize < sizes.last,
+                    iconSize = 18.dp,
                     touchTarget = 40.dp,
                 )
             }
-        }
 
-        HorizontalRule()
-
-        SectionLabel(words.nodeColour)
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FolderColor.entries.forEach { variant ->
-                ColourDot(
-                    color = variant.color(colors.isDark).toArgb(),
-                    description = "${words.colourNamed} ${variant.label(words)}",
-                    onClick = { onColor(variant.id) },
-                    selected = node.customColor == 0 && node.colorId == variant.id,
-                    diameter = 20.dp,
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconToggle(
+                    icon = KajetIcons.Bold,
+                    description = words.bold,
+                    checked = node.bold,
+                    onCheckedChange = onBold,
                 )
-            }
-            IconAction(KajetIcons.ColorSwatch, words.pickOwnColour, { nodeColourPicker = true })
-        }
-
-        // Połączenia stoją poza zwijaną częścią. Rozłączanie to zwykła czynność,
-        // a nie ustawienie, którego szuka się raz na rok.
-        if (connections.isNotEmpty()) {
-            HorizontalRule()
-            SectionLabel(words.connections)
-            Text(
-                text = words.connectionsAbout,
-                style = Kajet.type.meta,
-                color = colors.muted,
-            )
-            connections.forEach { (edge, neighbour) ->
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = neighbour.text.ifBlank { words.nodeWithoutName },
-                        style = Kajet.type.body,
-                        color = colors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                IconToggle(
+                    icon = KajetIcons.Italic,
+                    description = words.italic,
+                    checked = node.italic,
+                    onCheckedChange = onItalic,
+                )
+                Box(Modifier.width(8.dp))
+                NoteAlign.entries.forEach { align ->
                     IconAction(
-                        icon = KajetIcons.Close,
-                        description = words.disconnectFrom(neighbour.text.ifBlank { words.thisNode() }),
-                        onClick = { onDisconnect(edge.id) },
-                        iconSize = 14.dp,
-                        touchTarget = 36.dp,
+                        icon = when (align) {
+                            NoteAlign.LEFT -> KajetIcons.AlignLeft
+                            NoteAlign.CENTER -> KajetIcons.AlignCentre
+                            NoteAlign.RIGHT -> KajetIcons.AlignRight
+                        },
+                        description = align.label(words),
+                        onClick = { onAlign(align) },
+                        selected = node.align == align,
+                        touchTarget = 40.dp,
                     )
                 }
             }
-        }
 
-        if (expanded) {
+            HorizontalRule()
+
+            SectionLabel(words.nodeColour)
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FolderColor.entries.forEach { variant ->
+                    ColourDot(
+                        color = variant.color(colors.isDark).toArgb(),
+                        description = "${words.colourNamed} ${variant.label(words)}",
+                        onClick = { onColor(variant.id) },
+                        selected = node.customColor == 0 && node.colorId == variant.id,
+                        diameter = 20.dp,
+                    )
+                }
+                IconAction(KajetIcons.ColorSwatch, words.pickOwnColour, { nodeColourPicker = true })
+            }
+
             SectionLabel(words.nodeTextColour)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ColourDot(
@@ -1404,11 +1352,45 @@ private fun NodePanel(
                 onSelect = onShape,
             )
 
+            // Połączenia od razu pod ręką. Rozłączanie to zwykła czynność,
+            // a nie ustawienie, którego szuka się raz na rok.
+            if (connections.isNotEmpty()) {
+                HorizontalRule()
+                SectionLabel(words.connections)
+                Text(
+                    text = words.connectionsAbout,
+                    style = Kajet.type.meta,
+                    color = colors.muted,
+                )
+                connections.forEach { (edge, neighbour) ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = neighbour.text.ifBlank { words.nodeWithoutName },
+                            style = Kajet.type.body,
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconAction(
+                            icon = KajetIcons.Close,
+                            description = words.disconnectFrom(neighbour.text.ifBlank { words.thisNode() }),
+                            onClick = { onDisconnect(edge.id) },
+                            iconSize = 14.dp,
+                            touchTarget = 36.dp,
+                        )
+                    }
+                }
+            }
+
+            HorizontalRule()
+
+            SecondaryButton(words.delete, onDelete, icon = KajetIcons.Bin, color = colors.danger)
         }
-
-        HorizontalRule()
-
-        SecondaryButton(words.delete, onDelete, icon = KajetIcons.Bin, color = colors.danger)
     }
 
     if (nodeColourPicker) {

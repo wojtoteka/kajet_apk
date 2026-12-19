@@ -135,53 +135,6 @@ internal object PdfMarkdown {
     fun closesFence(trimmed: String, fence: String): Boolean =
         if (fence == "```") trimmed.startsWith("```") else trimmed == "$$"
 
-    /**
-     * Zwinięta gałąź chowa dzieci - ten sam rachunek co [MindMapLayout.visible].
-     */
-    fun visibleIds(map: MindMapContent): Set<String> {
-        val byId = map.nodes.associateBy { it.id }
-        val children = HashMap<String, MutableList<String>>()
-        val hasParent = HashSet<String>()
-        for (edge in map.edges) {
-            if (edge.fromId !in byId || edge.toId !in byId) continue
-            if (edge.toId in hasParent) continue
-            children.getOrPut(edge.fromId) { mutableListOf() } += edge.toId
-            hasParent += edge.toId
-        }
-
-        val visible = HashSet<String>()
-        fun descend(id: String) {
-            if (!visible.add(id)) return
-            val node = byId[id] ?: return
-            if (node.collapsed) return
-            children[id].orEmpty().forEach { descend(it) }
-        }
-        map.nodes.filter { it.id !in hasParent }.forEach { descend(it.id) }
-        map.nodes.forEach { node ->
-            if (node.id !in visible && !hiddenUnderCollapsed(node.id, byId, children, hasParent)) {
-                visible += node.id
-            }
-        }
-        return visible
-    }
-
-    private fun hiddenUnderCollapsed(
-        id: String,
-        byId: Map<String, MindNode>,
-        children: Map<String, List<String>>,
-        hasParent: Set<String>,
-    ): Boolean {
-        if (id !in hasParent) return false
-        val parent = children.entries.firstOrNull { id in it.value }?.key ?: return false
-        val parentNode = byId[parent] ?: return false
-        return parentNode.collapsed || hiddenUnderCollapsed(parent, byId, children, hasParent)
-    }
-
-    fun visibleNodes(map: MindMapContent): List<MindNode> {
-        val ids = visibleIds(map)
-        return map.nodes.filter { it.id in ids }
-    }
-
     fun cornerRadius(node: MindNode): Float =
         if (node.shape == NodeShape.OVAL) min(node.width, node.height) / 2f else 3f
 

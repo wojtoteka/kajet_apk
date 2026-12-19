@@ -315,57 +315,6 @@ object MindMapLayout {
     /** Szerokość prostokąta mierzona W POPRZEK podanego kierunku. */
     private fun span(w: Float, h: Float, angle: Double): Double =
         abs(sin(angle)) * w + abs(cos(angle)) * h
-
-    fun visible(map: MindMapContent): Set<String> {
-        val byId = map.nodes.associateBy { it.id }
-        val children = HashMap<String, MutableList<String>>()
-        val hasParent = HashSet<String>()
-        for (edge in map.edges) {
-            if (edge.fromId !in byId || edge.toId !in byId) continue
-            if (edge.toId in hasParent) continue
-            children.getOrPut(edge.fromId) { mutableListOf() } += edge.toId
-            hasParent += edge.toId
-        }
-
-        val visible = HashSet<String>()
-        fun descend(id: String) {
-            if (!visible.add(id)) return
-            val node = byId[id] ?: return
-            if (node.collapsed) return
-            children[id].orEmpty().forEach { descend(it) }
-        }
-        map.nodes.filter { it.id !in hasParent }.forEach { descend(it.id) }
-
-        // Węzły w pętli albo osierocone też pokazujemy, żeby nie znikły z oczu.
-        map.nodes.forEach { if (it.id !in visible && !hiddenUnderCollapsed(it.id, byId, children, hasParent)) visible += it.id }
-        return visible
-    }
-
-    private fun hiddenUnderCollapsed(
-        id: String,
-        byId: Map<String, MindNode>,
-        children: Map<String, List<String>>,
-        hasParent: Set<String>,
-    ): Boolean {
-        if (id !in hasParent) return false
-        val parent = children.entries.firstOrNull { id in it.value }?.key ?: return false
-        val parentNode = byId[parent] ?: return false
-        return parentNode.collapsed || hiddenUnderCollapsed(parent, byId, children, hasParent)
-    }
-
-    fun hasChildren(map: MindMapContent, id: String): Boolean = map.edges.any { it.fromId == id }
-
-    /** Ilu potomków chowa zwinięcie tego węzła. Odporny na pętle w krawędziach. */
-    fun hiddenDescendants(map: MindMapContent, id: String): Int {
-        val seen = HashSet<String>()
-        fun walk(current: String) {
-            for (edge in map.edges) {
-                if (edge.fromId == current && edge.toId != id && seen.add(edge.toId)) walk(edge.toId)
-            }
-        }
-        walk(id)
-        return seen.size
-    }
 }
 
 /*
