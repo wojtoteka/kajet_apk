@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -50,6 +52,23 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -87,7 +106,7 @@ import wojtoteka.ovh.kajet.core.design.component.ColourDot
 import wojtoteka.ovh.kajet.core.design.component.ColourPickerDialog
 import wojtoteka.ovh.kajet.core.design.component.IconToggle
 import wojtoteka.ovh.kajet.core.design.component.SecondaryButton
-import wojtoteka.ovh.kajet.core.design.component.SettingSlider
+import wojtoteka.ovh.kajet.core.design.component.SizeField
 import wojtoteka.ovh.kajet.core.design.component.SegmentedChoice
 import wojtoteka.ovh.kajet.core.design.component.marginRule
 import wojtoteka.ovh.kajet.core.design.component.drawStrokes
@@ -102,7 +121,6 @@ import wojtoteka.ovh.kajet.core.text.LocalStrings
 import wojtoteka.ovh.kajet.core.text.disconnectFrom
 import wojtoteka.ovh.kajet.core.text.mapTally
 import wojtoteka.ovh.kajet.core.text.percentOf
-import wojtoteka.ovh.kajet.core.text.pointsOf
 import wojtoteka.ovh.kajet.core.text.thisNode
 import wojtoteka.ovh.kajet.editor.SaveIndicator
 import wojtoteka.ovh.kajet.editor.text.DrawingDialog
@@ -162,8 +180,8 @@ fun MindMapEditor(
     var boardSize by remember { mutableStateOf(IntSize.Zero) }
     val narrow = LocalConfiguration.current.screenWidthDp < 600
 
-    fun zoomBy(factor: Float) {
-        val next = (zoom * factor).coerceIn(0.25f, 4f)
+    fun zoomTo(target: Float) {
+        val next = target.coerceIn(0.25f, 4f)
         if (next == zoom) return
         if (boardSize.width > 0 && boardSize.height > 0) {
             val centreX = offsetX + boardSize.width / (2f * zoom)
@@ -173,6 +191,8 @@ fun MindMapEditor(
         }
         zoom = next
     }
+
+    fun zoomBy(factor: Float) = zoomTo(zoom * factor)
 
     /*
       Wysokość panelu węzła. Liczona TUTAJ, a nie w samym panelu, bo plansza
@@ -262,7 +282,69 @@ fun MindMapEditor(
 
     val visible = remember(map) { map?.let { MindMapLayout.visible(it) } ?: emptySet() }
 
+    /*
+      Tematy główne: węzły, do których nie prowadzi żadna linia. Na planszy
+      mają mocniejszą ramkę i wyraźniejsze tło, więc od razu widać środek
+      mapy - tak samo jak na stronie.
+    */
+    val roots = remember(map) {
+        map?.let { content ->
+            val withParent = content.edges.mapTo(HashSet()) { it.toId }
+            content.nodes.mapNotNullTo(HashSet()) { node -> node.id.takeIf { it !in withParent } }
+        } ?: emptySet()
+    }
+
+    /*
+      Klawiatura podpięta do tabletu: te same skróty co na stronie. Plansza
+      bierze skupienie po wybraniu węzła albo linii i po skończeniu pisania,
+      a klawisze łapie tylko wtedy, gdy skupienie ma ona sama - w polu tytułu
+      czy treści węzła Backspace dalej kasuje litery, a nie węzeł.
+    */
+    val boardFocus = remember { FocusRequester() }
+    var boardFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(selected, selectedEdge, edited) {
+        if (edited == null && (selected != null || selectedEdge != null)) {
+            runCatching { boardFocus.requestFocus() }
+        }
+    }
+    val onBoardKey: (KeyEvent) -> Boolean = handler@{ event ->
+        if (event.type != KeyEventType.KeyDown) return@handler false
+        val ctrl = event.isCtrlPressed || event.isMetaPressed
+        if (event.key == Key.Escape) {
+            when {
+                edited != null -> model.edit(null)
+                dragged != null -> model.cancelConnecting()
+                connecting -> model.toggleConnecting()
+                selectedEdge != null -> model.selectEdge(null)
+                selected != null -> model.select(null)
+                else -> return@handler false
+            }
+            return@handler true
+        }
+        if (!boardFocused) return@handler false
+        val node = selected
+        when {
+            ctrl && event.key == Key.Z -> if (event.isShiftPressed) model.redo() else model.undo()
+            ctrl && event.key == Key.Y -> model.redo()
+            ctrl && event.key == Key.S -> model.saveNow()
+            ctrl -> return@handler false
+            event.key == Key.Tab && node != null -> model.addChild(node)
+            (event.key == Key.Enter || event.key == Key.NumPadEnter) && node != null -> model.edit(node)
+            event.key == Key.Delete || event.key == Key.Backspace -> {
+                val edge = selectedEdge
+                when {
+                    edge != null -> model.disconnect(edge)
+                    node != null -> model.removeNode(node)
+                    else -> return@handler false
+                }
+            }
+            else -> return@handler false
+        }
+        true
+    }
+
     val toolbarOnRight by model.toolbarOnRight.collectAsStateWithLifecycle()
+    val gridPaint = remember { GridPaint() }
 
     Row(Modifier.fillMaxSize().background(colors.desk)) {
 
@@ -381,7 +463,11 @@ fun MindMapEditor(
                 .weight(1f)
                 .fillMaxHeight()
                 .clipToBounds()
-                .onSizeChanged { boardSize = it },
+                .onSizeChanged { boardSize = it }
+                .onKeyEvent(onBoardKey)
+                .onFocusChanged { boardFocused = it.isFocused }
+                .focusRequester(boardFocus)
+                .focusable(),
         ) {
             if (map != null) {
                 // Plansza. Dwa palce przesuwają i skalują, jeden palec w pustym
@@ -421,6 +507,8 @@ fun MindMapEditor(
                         },
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
+                        drawDotGrid(offsetX, offsetY, zoom, colors.line, gridPaint)
+
                         // Linie między węzłami
                         val byId = map.nodes.associateBy { it.id }
                         for (edge in map.edges) {
@@ -491,6 +579,7 @@ fun MindMapEditor(
                             zoom = zoom,
                             selected = selected == node.id,
                             edited = edited == node.id,
+                            root = node.id in roots,
                             connectTarget = dragged?.targetId == node.id,
                             hasChildren = MindMapLayout.hasChildren(map, node.id),
                             hiddenCount = if (node.collapsed) {
@@ -627,12 +716,17 @@ fun MindMapEditor(
                         iconSize = 18.dp,
                         touchTarget = 40.dp,
                     )
+                    // Stuknięcie w procent wraca do 100% - jak na stronie.
                     Text(
                         text = words.percentOf((zoom * 100).roundToInt()),
                         style = Kajet.type.label,
                         color = colors.text,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(min = 48.dp),
+                        modifier = Modifier
+                            .widthIn(min = 48.dp)
+                            .focusProperties { canFocus = false }
+                            .clickable(onClickLabel = words.actualSize, role = Role.Button) { zoomTo(1f) }
+                            .padding(vertical = 10.dp),
                     )
                     IconAction(
                         icon = KajetIcons.Plus,
@@ -672,6 +766,7 @@ fun MindMapEditor(
                             onAlign = { model.setAlign(id, it) },
                             onDisconnect = model::disconnect,
                             onInkLabel = { model.openInkLabel(id) },
+                            onRemoveInk = { model.removeInkLabel(id) },
                             onDelete = { model.removeNode(id) },
                         )
                     }
@@ -792,6 +887,8 @@ private fun NodeOnBoard(
     zoom: Float,
     selected: Boolean,
     edited: Boolean,
+    /** Temat główny - bez linii prowadzącej do niego. */
+    root: Boolean,
     connectTarget: Boolean,
     hasChildren: Boolean,
     hiddenCount: Int,
@@ -837,13 +934,23 @@ private fun NodeOnBoard(
             Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(color = colors.sheet, shape = shape)
+                // Tło lekko w barwie węzła (temat główny wyraźniej), jak na
+                // stronie - gałęzie jednej barwy czyta się wtedy jako całość.
+                .background(
+                    color = color.copy(alpha = if (root) 0.15f else 0.07f).compositeOver(colors.sheet),
+                    shape = shape,
+                )
                 .border(
                     // Węzeł pod ciągniętą linią dostaje grubszą obwódkę,
                     // żeby było widać, gdzie linia trafi po puszczeniu palca.
                     // Obwódka trzyma barwę węzła także przy zaznaczeniu -
                     // inaczej dobieranej barwy nie było widać na żywo.
-                    width = if (connectTarget) 3.dp else if (selected) 2.dp else 1.5.dp,
+                    width = when {
+                        connectTarget -> 3.dp
+                        root -> 2.5.dp
+                        selected -> 2.dp
+                        else -> 1.5.dp
+                    },
                     color = if (connectTarget) colors.accent else color,
                     shape = shape,
                 )
@@ -883,13 +990,33 @@ private fun NodeOnBoard(
         ) {
             val style = nodeTextStyle(Kajet.type.body, node, zoom, density, colors.text)
             if (edited) {
+                /*
+                  Pisanie od razu, bez trzeciego dotknięcia.
+
+                  Pole hasła pojawiało się po dwóch dotknięciach (i przy nowej
+                  gałęzi), ale bez kursora - klawiatura wychodziła dopiero po
+                  kolejnym stuknięciu, a kursor stawał na początku hasła. Teraz
+                  pole od razu bierze skupienie, z kursorem na końcu. Tekst
+                  zawsze przychodzi z modelu (jak w BasicTextField na
+                  napisach), więc zmiana z innego urządzenia też się pokaże.
+                */
+                val focus = remember { FocusRequester() }
+                var field by remember(node.id) {
+                    mutableStateOf(TextFieldValue(node.text, TextRange(node.text.length)))
+                }
                 BasicTextField(
-                    value = node.text,
-                    onValueChange = onText,
+                    value = field.copy(text = node.text),
+                    onValueChange = { next ->
+                        field = next
+                        if (next.text != node.text) onText(next.text)
+                    },
                     textStyle = style,
                     cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus),
                 )
+                LaunchedEffect(node.id) { runCatching { focus.requestFocus() } }
             } else {
                 Text(
                     text = node.text.ifEmpty { if (node.ink.isEmpty()) words.tapTwiceToType else "" },
@@ -1025,6 +1152,7 @@ private fun NodeOnBoard(
 private fun nodeColor(node: MindNode, dark: Boolean): Color =
     if (node.customColor != 0) Color(node.customColor) else FolderColor.fromId(node.colorId).color(dark)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NodePanel(
     node: MindNode,
@@ -1048,6 +1176,7 @@ private fun NodePanel(
     onAlign: (NoteAlign) -> Unit,
     onDisconnect: (String) -> Unit,
     onInkLabel: () -> Unit,
+    onRemoveInk: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val words = LocalStrings.current
@@ -1079,6 +1208,25 @@ private fun NodePanel(
             )
         }
 
+        /*
+          Podpis rysikiem na samej górze panelu, z napisem.
+
+          Stał na dole, pod pismem, barwami i połączeniami - na telefonie
+          trzeba było przewinąć panel, żeby go w ogóle zobaczyć, a na pasku
+          była sama ikona pióra. Na stronie podpis leży w pasku nad węzłem,
+          zawsze na wierzchu; tu tak samo. Obok zdjęcie podpisu, gdy jest -
+          wcześniej nie dało się go usunąć inaczej niż razem z węzłem.
+        */
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SecondaryButton(words.inkLabel, onInkLabel, icon = KajetIcons.Pen)
+            if (node.ink.isNotEmpty()) {
+                SecondaryButton(words.removeInkLabel, onRemoveInk, icon = KajetIcons.Eraser)
+            }
+        }
+
         // Treść węzła da się poprawić tutaj, bez celowania w mały napis na planszy.
         SectionLabel(words.nodeText)
         BasicTextField(
@@ -1107,13 +1255,43 @@ private fun NodePanel(
             onSelect = onFont,
         )
 
-        SettingSlider(
-            name = words.fontSize,
-            value = node.fontSize,
-            range = 8f..48f,
-            onChange = onFontSize,
-            readout = { words.pointsOf(it.roundToInt().toString()) },
-        )
+        /*
+          Wielkość pisma: A−, liczba do wpisania, A+ - jak na stronie.
+          Suwak trafiał w liczbę dopiero za którymś razem i każdy mijany
+          rozmiar wpisywał do historii osobny krok cofania.
+        */
+        val pointSize = node.fontSize.roundToInt()
+        val sizes = MindMapSizes.MIN_FONT_SIZE.roundToInt()..MindMapSizes.MAX_FONT_SIZE.roundToInt()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = words.fontSize,
+                style = Kajet.type.label,
+                color = colors.text,
+                modifier = Modifier.weight(1f),
+            )
+            IconAction(
+                icon = KajetIcons.Minus,
+                description = words.smallerText,
+                onClick = { onFontSize((pointSize - 1).coerceIn(sizes).toFloat()) },
+                enabled = pointSize > sizes.first,
+                iconSize = 18.dp,
+                touchTarget = 40.dp,
+            )
+            SizeField(
+                value = pointSize,
+                range = sizes,
+                onChange = { onFontSize(it.toFloat()) },
+                description = words.fontSize,
+            )
+            IconAction(
+                icon = KajetIcons.Plus,
+                description = words.largerText,
+                onClick = { onFontSize((pointSize + 1).coerceIn(sizes).toFloat()) },
+                enabled = pointSize < sizes.last,
+                iconSize = 18.dp,
+                touchTarget = 40.dp,
+            )
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IconToggle(
@@ -1210,7 +1388,12 @@ private fun NodePanel(
                     text = if (node.textColor == 0) words.colourFromTheme else words.colourOwn,
                     style = Kajet.type.meta,
                     color = colors.muted,
+                    modifier = Modifier.weight(1f),
                 )
+                // Raz nadanej barwy nie dało się zdjąć - zero to „z motywu".
+                if (node.textColor != 0) {
+                    BarTextAction(words.useThemeColour) { onTextColor(0) }
+                }
             }
 
             SectionLabel(words.shapeLabel)
@@ -1225,10 +1408,7 @@ private fun NodePanel(
 
         HorizontalRule()
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(words.inkLabel, onInkLabel, icon = KajetIcons.Pen)
-            SecondaryButton(words.delete, onDelete, icon = KajetIcons.Bin, color = colors.danger)
-        }
+        SecondaryButton(words.delete, onDelete, icon = KajetIcons.Bin, color = colors.danger)
     }
 
     if (nodeColourPicker) {
@@ -1323,3 +1503,52 @@ private fun nodeTextStyle(
         NoteAlign.RIGHT -> TextAlign.End
     },
 )
+
+/** Pędzel kropek siatki - jeden na ekran, żeby nie powstawał co klatkę. */
+private class GridPaint {
+    val paint = android.graphics.Paint().apply {
+        isAntiAlias = true
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    var points = FloatArray(0)
+}
+
+/*
+  Siatka kropek jak na tablicy (i na stronie): jedzie i skaluje się razem
+  z mapą, więc widać, że plansza się przesuwa, nawet gdy w kadrze nie ma
+  węzła. Odstęp skacze o połowę albo dwa razy, żeby na ekranie zostawało
+  między 16 a 40 pikseli - przy oddaleniu kropki nie zlewają się w plamę.
+  Wszystkie kropki idą jednym wywołaniem drawPoints.
+*/
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDotGrid(
+    offsetX: Float,
+    offsetY: Float,
+    zoom: Float,
+    color: Color,
+    grid: GridPaint,
+) {
+    var step = 24f
+    while (step * zoom < 16f) step *= 2f
+    while (step * zoom > 40f) step /= 2f
+    val gap = step * zoom
+    // Kropka w środku kratki, jak wzór na stronie (cx = cy = step / 2).
+    val firstX = (kotlin.math.floor(offsetX / step) * step + step / 2f - offsetX) * zoom
+    val firstY = (kotlin.math.floor(offsetY / step) * step + step / 2f - offsetY) * zoom
+    val columns = (size.width / gap).toInt() + 2
+    val rows = (size.height / gap).toInt() + 2
+    val needed = columns * rows * 2
+    if (needed <= 0) return
+    if (grid.points.size < needed) grid.points = FloatArray(needed)
+    val points = grid.points
+    var at = 0
+    for (column in 0 until columns) {
+        val x = firstX + column * gap
+        for (row in 0 until rows) {
+            points[at++] = x
+            points[at++] = firstY + row * gap
+        }
+    }
+    grid.paint.color = color.toArgb()
+    grid.paint.strokeWidth = 2.2f
+    drawContext.canvas.nativeCanvas.drawPoints(points, 0, at, grid.paint)
+}

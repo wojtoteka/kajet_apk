@@ -45,7 +45,11 @@ działań, a palcem albo rysikiem przesuwa się je w wierszu i po notatce. Nowe 
 rysunek wchodzą obok wybranego, w ten sam wiersz i w tej samej szerokości.
 
 **Mapy myśli.** Węzły owalne i prostokątne, zawijanie długich haseł, płótno biorące rozmiar
-z kontenera zamiast sztywnych wymiarów.
+z kontenera zamiast sztywnych wymiarów. Plansza z siatką kropek, temat główny wyróżniony,
+węzły lekko podbarwione swoją barwą - tak samo jak na stronie. Podpis rysikiem i jego
+usunięcie stoją na górze panelu węzła, wielkość pisma ma A−, liczbę do wpisania i A+, a węzeł
+sam rośnie, gdy hasło przestaje się mieścić. Z klawiatury: Tab (gałąź), Enter (pisanie),
+Delete, Ctrl+Z / Ctrl+Y, Esc.
 
 **Notatki z kodem.** Edytor z podświetlaniem składni i podpowiedziami, konsola HTML z podglądem
 w WebView oraz uruchamianie: Python bezpośrednio na tablecie (Chaquopy, `arm64-v8a`) albo

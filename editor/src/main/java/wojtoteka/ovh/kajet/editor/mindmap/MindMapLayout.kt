@@ -397,6 +397,10 @@ object MindMapSizes {
     private const val WIDTH_STEP = 20f
     const val DEFAULT_FONT_SIZE = 15f
 
+    /** Przedział rozmiaru pisma w węźle - ten sam co na stronie. */
+    const val MIN_FONT_SIZE = 8f
+    const val MAX_FONT_SIZE = 48f
+
     /**
      * `line-height: 1.3` z edytora WWW.
      *
