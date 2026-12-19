@@ -120,7 +120,9 @@ class MindMapViewModel(
             }
         }
         _selected.value = id
-        if (id == null) _edited.value = null
+        // Wybranie innego węzła kończy pisanie w poprzednim - inaczej jego
+        // pole zostawało otwarte i trzymało klawiaturę.
+        if (id == null || id != _edited.value) _edited.value = null
     }
 
     fun edit(id: String?) {
@@ -361,15 +363,21 @@ class MindMapViewModel(
         updateNode(id) { it.copy(textColor = argb) }
     }
 
-    fun setFont(id: String, font: NoteFont) = updateNode(id) { it.copy(font = font) }
+    /*
+      Krój, rozmiar i pogrubienie zmieniają miejsce, jakie hasło zajmuje.
+      Węzeł ucina to, co się w nim nie mieści, więc po A+ ostatnie słowo
+      chowało się za wielokropkiem i trzeba było ciągnąć uchwyt. Teraz węzeł
+      rośnie sam, jak przy pisaniu hasła (i jak na stronie) - nigdy nie maleje.
+    */
+    fun setFont(id: String, font: NoteFont) = updateGrowing(id) { it.copy(font = font) }
 
-    fun setFontSize(id: String, size: Float) = updateNode(id) {
-        it.copy(fontSize = size.coerceIn(8f, 48f))
+    fun setFontSize(id: String, size: Float) = updateGrowing(id) {
+        it.copy(fontSize = size.coerceIn(MindMapSizes.MIN_FONT_SIZE, MindMapSizes.MAX_FONT_SIZE))
     }
 
-    fun setBold(id: String, on: Boolean) = updateNode(id) { it.copy(bold = on) }
+    fun setBold(id: String, on: Boolean) = updateGrowing(id) { it.copy(bold = on) }
 
-    fun setItalic(id: String, on: Boolean) = updateNode(id) { it.copy(italic = on) }
+    fun setItalic(id: String, on: Boolean) = updateGrowing(id) { it.copy(italic = on) }
 
     fun setAlign(id: String, align: NoteAlign) = updateNode(id) {
         it.copy(align = align)
@@ -377,6 +385,18 @@ class MindMapViewModel(
 
     private fun updateNode(id: String, transform: (MindNode) -> MindNode) {
         change(map.copy(nodes = map.nodes.map { if (it.id == id) transform(it) else it }))
+    }
+
+    /** Zmiana wyglądu pisma: węzeł rośnie, jeśli hasło przestało się mieścić. */
+    private fun updateGrowing(id: String, transform: (MindNode) -> MindNode) {
+        val before = map.nodes.firstOrNull { it.id == id } ?: return
+        val changed = transform(before)
+        val (width, height) = MindMapSizes.grown(changed)
+        val after = changed.copy(width = width, height = height)
+        if (after == before) return
+        val updated = map.copy(nodes = map.nodes.map { if (it.id == id) after else it })
+        val grew = after.width > before.width || after.height > before.height
+        change(if (grew) MindMapLayout.makeRoom(updated, listOf(id)) else updated)
     }
 
     fun nodeConnections(id: String): List<Pair<MindEdge, MindNode>> {
@@ -395,6 +415,12 @@ class MindMapViewModel(
         // trafiają w ramkę węzła - inaczej podpis leży obok niego.
         updateNode(id) { MindMapInk.fitted(it, strokes) }
         _inkLabel.value = null
+    }
+
+    /** Zdejmuje podpis rysikiem; hasło z klawiatury zostaje. */
+    fun removeInkLabel(id: String) {
+        if (map.nodes.firstOrNull { it.id == id }?.ink.isNullOrEmpty()) return
+        updateNode(id) { it.copy(ink = emptyList()) }
     }
 
     fun toggleCollapsed(id: String) {

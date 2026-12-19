@@ -344,6 +344,8 @@ fun KajetNavigation(container: AppContainer, settings: KajetSettings) {
                 repo = container.library,
                 defaultMode = settings.defaultPageMode,
                 defaultBackground = settings.defaultBackground,
+                lastNoteKind = settings.lastNoteKind,
+                onNoteKindUsed = { kind -> scope.launch { container.settings.setLastNoteKind(kind) } },
                 onOpenItem = { item -> open(navController, item) },
                 onSettings = { navController.navigate(Routes.SETTINGS) },
                 sharedItems = sharedItems,

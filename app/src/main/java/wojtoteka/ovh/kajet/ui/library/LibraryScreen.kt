@@ -70,6 +70,7 @@ import wojtoteka.ovh.kajet.core.text.trashManyWarning
 import wojtoteka.ovh.kajet.core.text.trashedAt
 import wojtoteka.ovh.kajet.core.model.ItemType
 import wojtoteka.ovh.kajet.core.model.LibraryItem
+import wojtoteka.ovh.kajet.core.model.NoteKind
 import wojtoteka.ovh.kajet.core.model.PageBackground
 import wojtoteka.ovh.kajet.core.model.PageMode
 import wojtoteka.ovh.kajet.export.ExportFormat
@@ -88,6 +89,9 @@ fun LibraryScreen(
     defaultBackground: PageBackground,
     onOpenItem: (LibraryItem) -> Unit,
     onSettings: () -> Unit,
+    /** Rodzaj ostatnio założonej notatki - okno nowej notatki zaczyna od niego. */
+    lastNoteKind: NoteKind? = null,
+    onNoteKindUsed: (NoteKind) -> Unit = {},
     /** Cudze notatki i foldery przyjęte przez konto - pasek na górze biblioteki. */
     sharedItems: List<wojtoteka.ovh.kajet.cloud.SharedItem> = emptyList(),
     onOpenShared: (wojtoteka.ovh.kajet.cloud.SharedItem) -> Unit = {},
@@ -361,8 +365,10 @@ fun LibraryScreen(
             onClose = { noteDialog = false },
             defaultMode = defaultMode,
             defaultBackground = defaultBackground,
+            lastKind = lastNoteKind,
             onCreate = { title, kind, mode, background ->
                 noteDialog = false
+                onNoteKindUsed(kind)
                 model.newNote(title, kind, mode, background) { item -> onOpenItem(item) }
             },
         )

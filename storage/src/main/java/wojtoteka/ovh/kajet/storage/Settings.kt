@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import wojtoteka.ovh.kajet.core.model.NoteKind
 import wojtoteka.ovh.kajet.core.model.PageBackground
 import wojtoteka.ovh.kajet.core.model.PageMode
 import wojtoteka.ovh.kajet.core.text.Strings
@@ -120,6 +121,13 @@ data class KajetSettings(
     val favoriteFiles: Set<String> = emptySet(),
     val pens: RememberedPen = RememberedPen(),
     val shapes: RememberedShape = RememberedShape(),
+    /*
+      Rodzaj ostatnio założonej notatki. Okno „Nowa notatka" zaczyna od niego,
+      więc kto pisze same mapy myśli, nie przestawia rodzaju za każdym razem.
+      Null: jeszcze nic nie założono - wtedy tablet zaczyna od odręcznej,
+      telefon od tekstowej.
+    */
+    val lastNoteKind: NoteKind? = null,
 ) {
     companion object {
         const val RECENT_COLOR_LIMIT = 16
@@ -149,6 +157,7 @@ class SettingsStore(private val context: Context) {
         val theme = stringPreferencesKey("motyw")
         val pageMode = stringPreferencesKey("domyslny_tryb_strony")
         val background = stringPreferencesKey("domyslne_tlo")
+        val lastNoteKind = stringPreferencesKey("ostatni_rodzaj_notatki")
         val codeAssist = booleanPreferencesKey("pomoc_przy_kodzie")
         val language = stringPreferencesKey("jezyk")
         val toolbarSide = stringPreferencesKey("strona_paska")
@@ -209,6 +218,9 @@ class SettingsStore(private val context: Context) {
                 runCatching { PageBackground.valueOf(name) }.getOrNull()
             } ?: PageBackground.LINED,
             codeAssist = data[Keys.codeAssist] ?: true,
+            lastNoteKind = data[Keys.lastNoteKind]?.let { name ->
+                runCatching { NoteKind.valueOf(name) }.getOrNull()
+            },
             language = data[Keys.language] ?: "system",
             toolbarSide = data[Keys.toolbarSide]?.let { name ->
                 runCatching { ToolbarSide.valueOf(name) }.getOrNull()
@@ -367,6 +379,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setDefaultBackground(background: PageBackground) {
         context.dataStore.edit { it[Keys.background] = background.name }
+    }
+
+    suspend fun setLastNoteKind(kind: NoteKind) {
+        context.dataStore.edit { it[Keys.lastNoteKind] = kind.name }
     }
 
     suspend fun setCodeAssist(enabled: Boolean) {

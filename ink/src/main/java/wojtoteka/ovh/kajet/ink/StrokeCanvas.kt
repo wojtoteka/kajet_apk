@@ -239,6 +239,19 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
     private var eraserX = Float.NaN
     private var eraserY = Float.NaN
 
+    /*
+      Trwa ścieranie - czymkolwiek: gumką z paska, odwróconym rysikiem albo
+      rysikiem z wciśniętym przyciskiem na boku. Ruch i oderwanie pytały
+      wcześniej tylko o narzędzie z paska, więc gumka na końcu rysika przy
+      wybranym pisaku nie kończyła gestu: kółko gumki zostawało na kartce,
+      a starcie nie trafiało do historii cofania. Przy lassie ruch gumki
+      rysował obrys zamiast ścierać.
+    */
+    private var erasing = false
+
+    /** Czy ten gest ściera całe kreski (gumka do kresek z paska, nie rysik). */
+    private var erasingWhole = false
+
     // Gumka rośnie przy szybkim mazaniu. Promień z ostatniego ruchu wyciera,
     // kółko na ekranie pokazuje, ile gumka ma teraz.
     private val eraserReach = EraserReach(resources.displayMetrics.density)
@@ -781,7 +794,10 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         val docX = docPoint[0]
         val docY = docPoint[1]
 
-        val stylusEraser = type == MotionEvent.TOOL_TYPE_ERASER
+        // Odwrócony rysik albo przycisk na jego boku ściera, cokolwiek jest
+        // wybrane na pasku - po oderwaniu wraca narzędzie, jak na stronie.
+        val stylusEraser = type == MotionEvent.TOOL_TYPE_ERASER ||
+            (type == MotionEvent.TOOL_TYPE_STYLUS && (event.buttonState and SIDE_BUTTONS) != 0)
         // A mouse draws too, so notes opened on a computer are not scroll-only.
         val drawing = stylus || fingerDraws || type == MotionEvent.TOOL_TYPE_MOUSE
 
@@ -821,11 +837,13 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         when {
             stylusEraser || tool.isEraser -> {
                 drawingPointerId = id
+                erasing = true
+                erasingWhole = tool == EditorTool.ERASER_STROKE && !stylusEraser
                 eraserX = docX
                 eraserY = docY
                 eraserReach.start(event.getX(index), event.getY(index), event.eventTime)
                 eraserRadiusNow = settings.eraserRadius
-                erase(docX, docY, tool == EditorTool.ERASER_STROKE && !stylusEraser, eraserRadiusNow)
+                erase(docX, docY, erasingWhole, eraserRadiusNow)
                 invalidate()
             }
 
@@ -933,13 +951,13 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
                     invalidate()
                 }
 
-                tool == EditorTool.LASSO -> {
+                tool == EditorTool.LASSO && !erasing -> {
                     lasso += docX
                     lasso += docY
                     invalidate()
                 }
 
-                else -> {
+                erasing -> {
                     // Eraser. Wipe along the way, not only where the finger is now.
                     trackEraserSpeed(event, index)
                     val radius = eraserRadiusNow
@@ -952,7 +970,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
                         erase(
                             eraserX + (docX - eraserX) * t,
                             eraserY + (docY - eraserY) * t,
-                            tool == EditorTool.ERASER_STROKE,
+                            erasingWhole,
                             radius,
                         )
                     }
@@ -992,6 +1010,8 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
                 finishShape()
             } else if (movingSelection) {
                 dropSelection()
+            } else if (erasing) {
+                finishErasing()
             } else if (tool == EditorTool.LASSO && lasso.size >= 6 && !lassoIsTap()) {
                 val page = nearestPage(lasso[1])
                 if (page >= 0) {
@@ -1008,11 +1028,6 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
                 // Stuknięcie zamiast obrysu: bierze kształt spod rysika.
                 if (lasso.size >= 2) selectShapeAt(lasso[0], lasso[1])
                 lasso.clear()
-                invalidate()
-            } else if (tool.isEraser) {
-                eraserX = Float.NaN
-                eraserY = Float.NaN
-                listener?.eraserFinished()
                 invalidate()
             }
             drawingPointerId = -1
@@ -1182,6 +1197,8 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         stylusDown = false
         dropWetStroke()
         dropDraft()
+        // To, co gumka już starła, zostaje starte - niech trafi do historii.
+        if (erasing) finishErasing()
         drawingPointerId = -1
         // Przerwany chwyt niczego nie przesuwa: kreski wracają na miejsce.
         if (movingSelection) {
@@ -1202,11 +1219,17 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         drawingPointerId = -1
         if (movingSelection) dropSelection()
         if (lasso.isNotEmpty()) lasso.clear()
-        if (!eraserX.isNaN()) {
-            eraserX = Float.NaN
-            eraserY = Float.NaN
-            listener?.eraserFinished()
-        }
+        if (erasing) finishErasing()
+        invalidate()
+    }
+
+    /** Koniec ścierania: kółko gumki znika, a starcie idzie do historii jednym krokiem. */
+    private fun finishErasing() {
+        erasing = false
+        erasingWhole = false
+        eraserX = Float.NaN
+        eraserY = Float.NaN
+        listener?.eraserFinished()
         invalidate()
     }
 
@@ -1685,6 +1708,14 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
 
     companion object {
         const val TAP_TIMEOUT_MS = 400L
+
+        /*
+          Przyciski na boku rysika. S Pen i rysiki USI zgłaszają BUTTON_STYLUS_*;
+          część sterowników podaje ten sam przycisk jako drugi przycisk myszy.
+        */
+        private const val SIDE_BUTTONS = MotionEvent.BUTTON_STYLUS_PRIMARY or
+            MotionEvent.BUTTON_STYLUS_SECONDARY or
+            MotionEvent.BUTTON_SECONDARY
 
         /** Zapas wokół kształtu przy stukaniu, w punktach ekranu. */
         const val TAP_REACH = 12f

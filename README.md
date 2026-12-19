@@ -18,6 +18,8 @@ Atrament jest tylko na kartce, także w rysunku w notatce tekstowej: kreska, kt�
 na biurko, kończy się na brzegu, a gdy rysik wróci, zaczyna się nowa (`PageEdge`).
 Do pliku idzie kreska bez punktów, które niczego w niej nie zmieniają: zostaje tylko to, co
 odbiega od linii między sąsiadami o więcej niż pół `epsilon` pędzla (`Strokes.thinned`).
+Odwrócony rysik i przycisk na boku rysika ścierają, cokolwiek jest wybrane na pasku, a z podpiętej
+klawiatury działają Ctrl+Z / Ctrl+Y, Ctrl+C / X / V i Delete na zaznaczeniu.
 Zaznaczenie lassem działa jak wycinek w Paincie: chwyta się je palcem albo rysikiem i przeciąga,
 także na sąsiednią stronę, a pasek na dole ma Wytnij, Kopiuj, Wklej i Usuń. Schowek jest jeden
 na całą aplikację (`StrokeClipboard`), więc kreski z jednej notatki wklejają się w drugiej i w rysunku
@@ -45,7 +47,11 @@ działań, a palcem albo rysikiem przesuwa się je w wierszu i po notatce. Nowe 
 rysunek wchodzą obok wybranego, w ten sam wiersz i w tej samej szerokości.
 
 **Mapy myśli.** Węzły owalne i prostokątne, zawijanie długich haseł, płótno biorące rozmiar
-z kontenera zamiast sztywnych wymiarów.
+z kontenera zamiast sztywnych wymiarów. Plansza z siatką kropek, temat główny wyróżniony,
+węzły lekko podbarwione swoją barwą - tak samo jak na stronie. Podpis rysikiem i jego
+usunięcie stoją na górze panelu węzła, wielkość pisma ma A−, liczbę do wpisania i A+, a węzeł
+sam rośnie, gdy hasło przestaje się mieścić. Z klawiatury: Tab (gałąź), Enter (pisanie),
+Delete, Ctrl+Z / Ctrl+Y, Esc.
 
 **Notatki z kodem.** Edytor z podświetlaniem składni i podpowiedziami, konsola HTML z podglądem
 w WebView oraz uruchamianie: Python bezpośrednio na tablecie (Chaquopy, `arm64-v8a`) albo

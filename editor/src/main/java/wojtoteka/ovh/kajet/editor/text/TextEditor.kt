@@ -69,6 +69,7 @@ import wojtoteka.ovh.kajet.core.design.component.ColourDot
 import wojtoteka.ovh.kajet.core.design.component.HorizontalRule
 import wojtoteka.ovh.kajet.core.design.component.ColourPickerDialog
 import wojtoteka.ovh.kajet.core.design.component.SegmentedChoice
+import wojtoteka.ovh.kajet.core.design.component.SizeField
 import wojtoteka.ovh.kajet.core.design.component.marginRule
 import wojtoteka.ovh.kajet.core.design.icon.KajetIcons
 import wojtoteka.ovh.kajet.core.model.NoteAlign
@@ -1126,11 +1127,12 @@ private fun FormatBar(
                     maxLines = 1,
                 )
                 FormatGlyph("−", words.smallerText, { onNoteSize(noteSize - 1f) })
-                Text(
-                    text = "${noteSize.roundToInt()}",
-                    style = Kajet.type.label,
-                    color = Kajet.colors.text,
-                    modifier = Modifier.width(24.dp),
+                // Liczbę da się też wpisać, jak na stronie.
+                SizeField(
+                    value = noteSize.roundToInt(),
+                    range = TextContent.SMALLEST_SIZE.roundToInt()..TextContent.LARGEST_SIZE.roundToInt(),
+                    onChange = { onNoteSize(it.toFloat()) },
+                    description = words.fontSizeWholeNote,
                 )
                 FormatGlyph("+", words.largerText, { onNoteSize(noteSize + 1f) })
                 // 0, nie DEFAULT_SIZE: na dysku zero znaczy motyw. 17 to tylko podgląd.

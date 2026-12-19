@@ -456,6 +456,9 @@ interface Strings {
     val finishConnecting: String
     val connectToOthers: String
     val inkLabel: String
+    val removeInkLabel: String
+    val useThemeColour: String
+    val actualSize: String
     val arrangeBranches: String
     val fitWholeMap: String
     val exportMap: String
@@ -2017,6 +2020,9 @@ object PolishStrings : Strings {
     override val finishConnecting = "Zakończ łączenie"
     override val connectToOthers = "Połącz ten węzeł z innymi"
     override val inkLabel = "Podpis rysikiem"
+    override val removeInkLabel = "Usuń podpis"
+    override val useThemeColour = "Z motywu"
+    override val actualSize = "Rzeczywisty rozmiar (100%)"
     override val arrangeBranches = "Rozmieść gałęzie automatycznie"
     override val fitWholeMap = "Dopasuj całą mapę do okna"
     override val exportMap = "Zapisz mapę do pliku"
@@ -2827,6 +2833,9 @@ object EnglishStrings : Strings {
     override val finishConnecting = "Finish connecting"
     override val connectToOthers = "Connect this node to others"
     override val inkLabel = "Label with the stylus"
+    override val removeInkLabel = "Remove the label"
+    override val useThemeColour = "From the theme"
+    override val actualSize = "Actual size (100%)"
     override val arrangeBranches = "Arrange the branches automatically"
     override val fitWholeMap = "Fit the whole map in the window"
     override val exportMap = "Save the map to a file"

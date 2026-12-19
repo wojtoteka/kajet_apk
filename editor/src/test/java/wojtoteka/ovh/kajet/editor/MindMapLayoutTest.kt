@@ -143,6 +143,24 @@ class MindMapLayoutTest {
     }
 
     /*
+      A+ w panelu węzła: hasło, które mieściło się przy 15, przy 40 już nie.
+      Węzeł ma urosnąć (setFontSize liczy rozmiar przez grown), a nie ciąć
+      ostatnie słowo wielokropkiem.
+    */
+    @Test
+    fun `wieksze pismo powieksza wezel, mniejsze go nie kurczy`() {
+        val node = MindNode(id = "x", x = 0f, y = 0f, text = "Bitwa pod Grunwaldem")
+        val (width, height) = MindMapSizes.grown(node)
+
+        val (bigWidth, bigHeight) = MindMapSizes.grown(node.copy(fontSize = 40f))
+        assertThat(bigWidth).isAtLeast(width)
+        assertThat(bigHeight).isGreaterThan(height)
+
+        val big = node.copy(fontSize = 40f, width = bigWidth, height = bigHeight)
+        assertThat(MindMapSizes.grown(big.copy(fontSize = 15f))).isEqualTo(bigWidth to bigHeight)
+    }
+
+    /*
       Te same liczby co w testach serwera (mindmap-layout.test.ts) - oba
       rachunki muszą dawać to samo, inaczej mapa przeskakuje po synchronizacji.
     */
