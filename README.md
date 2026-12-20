@@ -50,7 +50,9 @@ rysunek wchodzą obok wybranego, w ten sam wiersz i w tej samej szerokości.
 z kontenera zamiast sztywnych wymiarów. Plansza z siatką kropek, temat główny wyróżniony,
 węzły lekko podbarwione swoją barwą - tak samo jak na stronie. Podpis rysikiem i jego
 usunięcie stoją na górze panelu węzła, wielkość pisma ma A−, liczbę do wpisania i A+, a węzeł
-sam rośnie, gdy hasło przestaje się mieścić. Z klawiatury: Tab (gałąź), Enter (pisanie),
+sam rośnie, gdy hasło przestaje się mieścić. Nowy węzeł staje na środku ekranu, plus przy
+wybranym węźle dodaje gałąź, a przeciągnięty prowadzi linię; szczypanie skaluje wokół palców
+(rachunki widoku: `MindMapView`). Z klawiatury: Tab (gałąź), Enter (pisanie),
 Delete, Ctrl+Z / Ctrl+Y, Esc.
 
 **Notatki z kodem.** Edytor z podświetlaniem składni i podpowiedziami, konsola HTML z podglądem

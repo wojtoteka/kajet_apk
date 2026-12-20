@@ -137,6 +137,16 @@ class MindMapViewTest {
     }
 
     @Test
+    fun `plus przy wezle tez ma byc widac`() {
+        val view = BoardView(0f, 0f, 1f)
+        val atEdge = node("n", 2630f, 700f)
+
+        assertThat(MindMapView.revealed(view, atEdge, board, panel)).isNull()
+        val shown = MindMapView.revealed(view, atEdge, board, panel, beside = 90f)!!
+        assertThat(shown.onScreen(atEdge).right + 90f).isAtMost(board.width)
+    }
+
+    @Test
     fun `wezel wiekszy niz ekran nie kreci plansza w kolko`() {
         val huge = node("n", 900f, 100f, width = 600f, height = 400f)
         var view = BoardView(0f, 0f, 4f)

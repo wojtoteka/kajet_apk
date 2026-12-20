@@ -473,7 +473,7 @@ interface Strings {
     val emptyMap: String
     val emptyMapAbout: String
     val tapTwiceToType: String
-    val dragToConnect: String
+    val branchOrConnect: String
     val dragToResize: String
     val selectedNode: String
     val collapsePanel: String
@@ -2034,10 +2034,10 @@ object PolishStrings : Strings {
     override val zoomOut = "Oddal"
     override val zoomIn = "Przybliż"
     override val emptyMap = "Pusta mapa"
-    override val emptyMapAbout = "Dodaj pierwszy węzeł przyciskiem po lewej stronie albo dotknij planszy dwa " +
-        "razy, a potem dodawaj gałęzie."
+    override val emptyMapAbout = "Dodaj pierwszy węzeł przyciskiem z paska albo dotknij planszy dwa razy, " +
+        "a potem dodawaj gałęzie plusem przy węźle."
     override val tapTwiceToType = "Dotknij dwa razy, aby wpisać"
-    override val dragToConnect = "Przeciągnij, żeby połączyć z innym węzłem"
+    override val branchOrConnect = "Dodaj gałąź, a przeciągnięty połącz z innym węzłem"
     override val dragToResize = "Przeciągnij, żeby zmienić rozmiar węzła"
     override val selectedNode = "Wybrany węzeł"
     override val collapsePanel = "Zwiń okienko"
@@ -2845,10 +2845,10 @@ object EnglishStrings : Strings {
     override val zoomOut = "Zoom out"
     override val zoomIn = "Zoom in"
     override val emptyMap = "Empty map"
-    override val emptyMapAbout = "Add the first node with the button on the left, or double-tap the board, then " +
-        "add branches."
+    override val emptyMapAbout = "Add the first node with the toolbar button, or double-tap the board, then " +
+        "add branches with the plus next to a node."
     override val tapTwiceToType = "Double-tap to type"
-    override val dragToConnect = "Drag to connect to another node"
+    override val branchOrConnect = "Add a branch, or drag to connect to another node"
     override val dragToResize = "Drag to resize the node"
     override val selectedNode = "Selected node"
     override val collapsePanel = "Collapse the panel"

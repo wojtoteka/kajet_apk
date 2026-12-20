@@ -95,6 +95,8 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -110,6 +112,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -248,7 +251,10 @@ fun MindMapEditor(
       także po wybraniu innego węzła - kto je schował, chce widzieć mapę.
     */
     var panelOpen by rememberSaveable { mutableStateOf(true) }
-    val panelSpace = if (panelOpen) panelHeight else COLLAPSED_PANEL
+    // Na telefonie klawiatura z otwartym okienkiem zostawiały z mapy pasek na
+    // jeden węzeł. Na czas pisania w węźle okienko samo się zwija.
+    val panelUnfolded = panelOpen && !(narrow && edited != null)
+    val panelSpace = if (panelUnfolded) panelHeight else COLLAPSED_PANEL
 
     /*
       Plansza za wąska na dwa napisy obok siebie: telefon, ale też mały tablet
@@ -323,10 +329,10 @@ fun MindMapEditor(
       węzła.
     */
     val shownFor = remember { ShownFor() }
-    LaunchedEffect(selected, boardSize, panelOpen, selectedNode?.text) {
+    LaunchedEffect(selected, boardSize, panelUnfolded, selectedNode?.text) {
         // Schowana klawiatura tylko dokłada miejsca - mapa, którą ktoś w tym
         // czasie odsunął, nie ma wracać sama do węzła.
-        val onlyGrew = shownFor.id == selected && shownFor.panelOpen == panelOpen &&
+        val onlyGrew = shownFor.id == selected && shownFor.panelOpen == panelUnfolded &&
             shownFor.text == selectedNode?.text &&
             shownFor.board.width == boardSize.width && shownFor.board.height <= boardSize.height
         val node = model.map.nodes.firstOrNull { it.id == selected }
@@ -334,7 +340,8 @@ fun MindMapEditor(
         val target = if (onlyGrew || node == null) {
             null
         } else {
-            MindMapView.revealed(from, node, board, panelRect)
+            val plus = with(density) { (HANDLE_GAP + HANDLE_MAX).toPx() }
+            MindMapView.revealed(from, node, board, panelRect, beside = plus)
         }
         if (target != null) {
             var done = 0f
@@ -347,7 +354,7 @@ fun MindMapEditor(
         // Dopiero po dojechaniu: ruch przerwany zmianą rozmiaru planszy ma się
         // policzyć od nowa, a nie zostać w pół drogi.
         shownFor.id = selected
-        shownFor.panelOpen = panelOpen
+        shownFor.panelOpen = panelUnfolded
         shownFor.text = selectedNode?.text
         shownFor.board = boardSize
     }
@@ -668,7 +675,16 @@ fun MindMapEditor(
                             edited = edited == node.id,
                             root = node.id in roots,
                             connectTarget = dragged?.targetId == node.id,
-                            onSelect = { model.select(node.id) },
+                            // Wybrany węzeł po następnym stuknięciu otwiera się
+                            // do pisania - bez celowania w szybkie dwa.
+                            onSelect = {
+                                if (selected == node.id && !connecting) {
+                                    model.edit(node.id)
+                                } else {
+                                    model.select(node.id)
+                                }
+                            },
+                            onAddBranch = { model.addChild(node.id) },
                             onEdit = { model.edit(node.id) },
                             onText = { model.setText(node.id, it) },
                             onDragStart = model::startDragging,
@@ -842,8 +858,13 @@ fun MindMapEditor(
                             recentColors = recentColors,
                             narrow = narrow,
                             panelHeight = panelHeight,
-                            open = panelOpen,
-                            onOpenChange = { panelOpen = it },
+                            open = panelUnfolded,
+                            onOpenChange = { open ->
+                                panelOpen = open
+                                // Kto w trakcie pisania sięga po ustawienia,
+                                // ten skończył pisać.
+                                if (open && narrow) model.edit(null)
+                            },
                             // Na wąskim ekranie panel wisi na dole całą szerokością,
                             // żeby nie zasłaniał planszy stojąc na jej środku.
                             modifier = if (narrow) {
@@ -1008,8 +1029,11 @@ private const val EDGE_TOUCH_REACH = 22f
 /** Wysokość zwiniętego okienka węzła: nagłówek ze strzałką i wyściółka. */
 private val COLLAPSED_PANEL = 70.dp
 
-/** Odstęp uchwytu linii od krawędzi węzła - palec ma trafić w niego, nie w węzeł. */
+/** Odstęp plusa od krawędzi węzła - palec ma trafić w niego, nie w węzeł. */
 private val HANDLE_GAP = 10.dp
+
+/** Największy plus przy węźle; przy oddalaniu mapy maleje razem z nią. */
+private val HANDLE_MAX = 32.dp
 
 /** Szerokość okienka węzła, gdy stoi w rogu planszy. */
 private val PANEL_WIDTH = 320.dp
@@ -1035,6 +1059,7 @@ private fun NodeOnBoard(
     root: Boolean,
     connectTarget: Boolean,
     onSelect: () -> Unit,
+    onAddBranch: () -> Unit,
     onEdit: () -> Unit,
     onText: (String) -> Unit,
     onDragStart: () -> Unit,
@@ -1065,6 +1090,8 @@ private fun NodeOnBoard(
 
     Box(
         Modifier
+            // Wybrany na wierzchu: sąsiad nie może zasłonić mu plusa i rogu.
+            .zIndex(if (selected) 1f else 0f)
             .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
             .size(
                 width = with(density) { width.toDp() },
@@ -1216,14 +1243,18 @@ private fun NodeOnBoard(
         }
 
         /*
-         * Handle do ciągnięcia linii.
+         * Plus przy węźle: stuknięty dodaje gałąź, pociągnięty prowadzi linię
+         * do innego węzła (a puszczony w pustym miejscu stawia tam nowy).
+         *
+         * Stała tu mała kropka, która na stuknięcie nie robiła nic, a po
+         * gałąź trzeba było jechać do paska na brzegu ekranu.
          *
          * Pojawia się dopiero przy zaznaczonym węźle, żeby plansza nie była
          * usiana kropkami. Leży przy prawej krawędzi, poza obrysem węzła,
          * więc nie zabiera miejsca tekstowi i nie myli się z przesuwaniem.
          */
         if (selected) {
-            val side = with(density) { (26f * zoom).coerceIn(24f, 40f).toDp() }
+            val side = with(density) { (26f * zoom).toDp().coerceIn(22.dp, HANDLE_MAX) }
             val handleGap = with(density) { HANDLE_GAP.toPx() }
             /*
               Położenie palca liczymy względem lewego górnego rogu planszy, bo
@@ -1248,7 +1279,12 @@ private fun NodeOnBoard(
                     .size(side)
                     .background(colors.accent, RoundedCornerShape(percent = 50))
                     .border(2.dp, colors.sheet, RoundedCornerShape(percent = 50))
-                    .semantics { contentDescription = words.dragToConnect }
+                    .semantics {
+                        contentDescription = words.branchOrConnect
+                        role = Role.Button
+                        onClick { onAddBranch(); true }
+                    }
+                    .pointerInput(node.id) { detectTapGestures(onTap = { onAddBranch() }) }
                     .pointerInput(node.id) {
                         detectDragGestures(
                             onDragStart = { startAt() },
@@ -1262,16 +1298,16 @@ private fun NodeOnBoard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = KajetIcons.Connect,
+                    imageVector = KajetIcons.Plus,
                     contentDescription = null,
                     tint = colors.onAccent,
-                    modifier = Modifier.size(with(density) { (13f * zoom).coerceIn(12f, 18f).toDp() }),
+                    modifier = Modifier.size(side * 0.7f),
                 )
             }
 
             // Uchwyt zmiany rozmiaru w prawym dolnym rogu. Puszczenie palca
             // dopisuje zmianę do historii (resizeNode z finished = true).
-            val grip = with(density) { (22f * zoom).coerceIn(20f, 34f).toDp() }
+            val grip = with(density) { (22f * zoom).toDp().coerceIn(16.dp, 24.dp) }
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)

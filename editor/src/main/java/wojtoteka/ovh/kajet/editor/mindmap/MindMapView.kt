@@ -66,10 +66,19 @@ object MindMapView {
     /**
      * Widok, w którym zaznaczony węzeł widać w całości - albo `null`, gdy już
      * go widać i plansza ma stać. Przesuwa tylko w tej osi, w której trzeba.
+     * [beside] to piksele na prawo od węzła, które też mają być widoczne -
+     * stoi tam plus do dodawania gałęzi.
      */
-    fun revealed(view: BoardView, node: MindNode, board: Size, panel: Rect?): BoardView? {
+    fun revealed(
+        view: BoardView,
+        node: MindNode,
+        board: Size,
+        panel: Rect?,
+        beside: Float = 0f,
+    ): BoardView? {
         if (board.width <= 0f || board.height <= 0f) return null
         val box = view.onScreen(node.x, node.y, node.width, node.height)
+            .let { it.copy(right = it.right + beside) }
         if (isClear(box, board, panel)) return null
 
         val free = freeArea(board, panel)
