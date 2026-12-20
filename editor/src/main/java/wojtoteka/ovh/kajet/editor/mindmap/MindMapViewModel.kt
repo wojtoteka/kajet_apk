@@ -258,12 +258,20 @@ class MindMapViewModel(
 
     fun addChild(parentId: String): String? {
         val parent = map.nodes.firstOrNull { it.id == parentId } ?: return null
-        val siblings = map.edges.count { it.fromId == parentId }
         val id = UUID.randomUUID().toString()
+        val x = parent.x + parent.width + GAP_X
         val child = MindNode(
             id = id,
-            x = parent.x + parent.width + GAP_X,
-            y = parent.y + siblings * (parent.height + GAP_Y),
+            x = x,
+            // Pierwsze wolne miejsce w kolumnie. Liczenie po samej liczbie
+            // gałęzi stawiało nową na innej, gdy któraś wcześniej zniknęła.
+            y = MindMapView.vacantBelow(
+                nodes = map.nodes,
+                x = x,
+                y = parent.y,
+                width = MindMapSizes.DEFAULT_WIDTH,
+                height = MindMapSizes.DEFAULT_HEIGHT,
+            ),
             colorId = parent.colorId,
             customColor = parent.customColor,
             shape = parent.shape,
@@ -290,7 +298,14 @@ class MindMapViewModel(
         val twin = MindNode(
             id = twinId,
             x = node.x,
-            y = node.y + node.height + GAP_Y,
+            // Pod wybranym stoi często następna gałąź - wtedy niżej, nie na niej.
+            y = MindMapView.vacantBelow(
+                nodes = map.nodes,
+                x = node.x,
+                y = node.y + node.height + GAP_Y,
+                width = MindMapSizes.DEFAULT_WIDTH,
+                height = MindMapSizes.DEFAULT_HEIGHT,
+            ),
             colorId = node.colorId,
             customColor = node.customColor,
             shape = node.shape,

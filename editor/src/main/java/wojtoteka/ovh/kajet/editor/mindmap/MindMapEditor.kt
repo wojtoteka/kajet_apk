@@ -55,6 +55,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -290,30 +292,63 @@ fun MindMapEditor(
         model.fitMeasured(fit, sizes)
     }
 
+    val board = Size(boardSize.width.toFloat(), boardSize.height.toFloat())
+
+    /** Miejsce, które na planszy zajmuje okienko węzła - otwarte albo zwinięte. */
+    val panelRect = with(density) {
+        val margin = panelMargin.toPx()
+        val width = if (narrow) board.width else PANEL_WIDTH.toPx()
+        Rect(
+            left = margin,
+            top = board.height - margin - panelSpace.toPx(),
+            right = margin + width,
+            bottom = board.height - margin,
+        )
+    }
+
+    // Zaznaczenie bez węzła zdarza się po cofnięciu albo gdy ktoś usunie go na
+    // innym urządzeniu - okienka wtedy nie ma i niczego nie zasłania.
+    val selectedNode = selected?.let { id -> map?.nodes?.firstOrNull { it.id == id } }
+
     /*
       Zaznaczony węzeł ma zostać widoczny.
 
-      Na telefonie panel edycji wisi na dole całą szerokością i zasłania dolną
-      połowę planszy - czyli często ten węzeł, którego właśnie dotknięto.
-      Po zaznaczeniu plansza zjeżdża tak, żeby węzeł wypadł na środku tego, co
-      z niej zostało. Gdy widać go w całości, nic się nie dzieje: przesuwanie
-      mapy przy każdym dotknięciu byłoby gorsze od zasłoniętego węzła.
+      Okienko węzła zasłania kawałek planszy - na telefonie cały dół, na
+      tablecie lewą stronę - a klawiatura zabiera jej drugie tyle. Często
+      znikał pod nimi właśnie ten węzeł, którego dotknięto albo który przed
+      chwilą powstał. Plansza zjeżdża wtedy tak, żeby wypadł na środku tego,
+      co z niej zostało. Gdy widać go w całości, nic się nie dzieje:
+      przesuwanie mapy przy każdym dotknięciu byłoby gorsze od zasłoniętego
+      węzła.
     */
-    LaunchedEffect(selected, narrow, boardSize, panelOpen) {
-        if (!narrow) return@LaunchedEffect
-        val id = selected ?: return@LaunchedEffect
-        val node = map?.nodes?.firstOrNull { it.id == id } ?: return@LaunchedEffect
-        if (boardSize.height == 0) return@LaunchedEffect
-
-        val free = boardSize.height - with(density) { panelSpace.toPx() }
-        if (free <= 0f) return@LaunchedEffect
-
-        val top = (node.y - offsetY) * zoom
-        val bottom = top + node.height * zoom
-        if (top >= 0f && bottom <= free) return@LaunchedEffect
-
-        val target = node.y - ((free - node.height * zoom) / 2f).coerceAtLeast(0f) / zoom
-        animate(initialValue = offsetY, targetValue = target) { value, _ -> offsetY = value }
+    val shownFor = remember { ShownFor() }
+    LaunchedEffect(selected, boardSize, panelOpen, selectedNode?.text) {
+        // Schowana klawiatura tylko dokłada miejsca - mapa, którą ktoś w tym
+        // czasie odsunął, nie ma wracać sama do węzła.
+        val onlyGrew = shownFor.id == selected && shownFor.panelOpen == panelOpen &&
+            shownFor.text == selectedNode?.text &&
+            shownFor.board.width == boardSize.width && shownFor.board.height <= boardSize.height
+        val node = model.map.nodes.firstOrNull { it.id == selected }
+        val from = BoardView(offsetX, offsetY, zoom)
+        val target = if (onlyGrew || node == null) {
+            null
+        } else {
+            MindMapView.revealed(from, node, board, panelRect)
+        }
+        if (target != null) {
+            var done = 0f
+            animate(initialValue = 0f, targetValue = 1f) { part, _ ->
+                offsetX += (target.x - from.x) * (part - done)
+                offsetY += (target.y - from.y) * (part - done)
+                done = part
+            }
+        }
+        // Dopiero po dojechaniu: ruch przerwany zmianą rozmiaru planszy ma się
+        // policzyć od nowa, a nie zostać w pół drogi.
+        shownFor.id = selected
+        shownFor.panelOpen = panelOpen
+        shownFor.text = selectedNode?.text
+        shownFor.board = boardSize
     }
 
     val owner = LocalLifecycleOwner.current
@@ -413,7 +448,17 @@ fun MindMapEditor(
             IconAction(
                 icon = KajetIcons.NodeDot,
                 description = words.newNode,
-                onClick = { model.addNode(offsetX + 120f, offsetY + 120f) },
+                // Na środku tego, na co się patrzy. Stały odstęp od rogu
+                // stawiał węzeł dokładnie pod okienkiem z jego ustawieniami.
+                onClick = {
+                    val place = MindMapView.newNodePlace(
+                        view = BoardView(offsetX, offsetY, zoom),
+                        nodes = map?.nodes.orEmpty(),
+                        board = board,
+                        panel = panelRect,
+                    )
+                    model.addNode(place.x, place.y)
+                },
             )
             IconAction(
                 icon = KajetIcons.Plus,
@@ -508,7 +553,16 @@ fun MindMapEditor(
                 .weight(1f)
                 .fillMaxHeight()
                 .clipToBounds()
-                .onSizeChanged { boardSize = it }
+                .onSizeChanged { next ->
+                    // Środek widoku zostaje środkiem, gdy wyjeżdża klawiatura
+                    // albo tablet się obraca. Mapa trzymała się górnego rogu,
+                    // więc węzeł postawiony na środku lądował przy klawiaturze.
+                    if (boardSize != IntSize.Zero) {
+                        offsetX += (boardSize.width - next.width) / (2f * zoom)
+                        offsetY += (boardSize.height - next.height) / (2f * zoom)
+                    }
+                    boardSize = next
+                }
                 .onKeyEvent(onBoardKey)
                 .onFocusChanged { boardFocused = it.isFocused }
                 .focusRequester(boardFocus)
@@ -752,7 +806,7 @@ fun MindMapEditor(
                             start = 12.dp,
                             end = 12.dp,
                             top = 12.dp,
-                            bottom = if (narrow && selected != null) panelSpace + 12.dp else 12.dp,
+                            bottom = if (narrow && selectedNode != null) panelSpace + 12.dp else 12.dp,
                         )
                         .background(colors.sheet.copy(alpha = 0.94f), RoundedCornerShape(Kajet.dimens.corner))
                         .border(1.dp, colors.line, RoundedCornerShape(Kajet.dimens.corner))
@@ -788,10 +842,9 @@ fun MindMapEditor(
                 }
 
                 selected?.let { id ->
-                    val node = map.nodes.firstOrNull { it.id == id }
-                    if (node != null) {
+                    if (selectedNode != null) {
                         NodePanel(
-                            node = node,
+                            node = selectedNode,
                             connections = model.nodeConnections(id),
                             recentColors = recentColors,
                             narrow = narrow,
@@ -964,6 +1017,18 @@ private const val FIT_PAD = 40f
 
 /** Wysokość zwiniętego okienka węzła: nagłówek ze strzałką i wyściółka. */
 private val COLLAPSED_PANEL = 70.dp
+
+/** Szerokość okienka węzła, gdy stoi w rogu planszy. */
+private val PANEL_WIDTH = 320.dp
+
+/** Dla jakiego układu ekranu plansza ostatnio sprawdziła, czy węzeł widać. */
+private class ShownFor {
+    var id: String? = null
+    var board: IntSize = IntSize.Zero
+    var panelOpen: Boolean = true
+    /** Hasło też, bo węzeł rośnie pod nim przy pisaniu i wychodził za ekran. */
+    var text: String? = null
+}
 
 @Composable
 private fun NodeOnBoard(
@@ -1272,7 +1337,7 @@ private fun NodePanel(
     // połowy ekranu, na tablecie stoi jak dotąd w rogu planszy.
     Column(
         modifier
-            .then(if (narrow) Modifier.fillMaxWidth() else Modifier.width(320.dp))
+            .then(if (narrow) Modifier.fillMaxWidth() else Modifier.width(PANEL_WIDTH))
             .heightIn(max = panelHeight)
             .background(colors.sheet, RoundedCornerShape(Kajet.dimens.corner))
             .border(1.dp, colors.line, RoundedCornerShape(Kajet.dimens.corner))

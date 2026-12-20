@@ -62,4 +62,98 @@ class MindMapViewTest {
             assertNear(after.mapPoint(centre), before.mapPoint(centre))
         }
     }
+
+    @Test
+    fun `nowy wezel staje na srodku ekranu przy kazdym przyblizeniu`() {
+        for (zoom in listOf(0.25f, 0.65f, 1f, 2.78f, 4f)) {
+            val view = BoardView(-300f, 450f, zoom)
+            val at = MindMapView.newNodePlace(view, emptyList(), board, panel)
+            assertNear(view.onScreen(node("n", at.x, at.y)).center, Offset(1400f, 800f))
+        }
+    }
+
+    @Test
+    fun `gdy srodek zaslania okienko, nowy wezel staje obok albo nad nim`() {
+        val view = BoardView(0f, 0f, 1f)
+        // Tablet w pionie z wąską planszą i telefon z okienkiem na dole.
+        val cases = listOf(
+            Size(1200f, 900f) to Rect(34f, 100f, 714f, 866f),
+            Size(950f, 1700f) to Rect(0f, 800f, 950f, 1700f),
+        )
+        for ((size, cover) in cases) {
+            val at = MindMapView.newNodePlace(view, emptyList(), size, cover)
+            val box = view.onScreen(node("n", at.x, at.y))
+            assertThat(box.overlaps(cover)).isFalse()
+            assertThat(Rect(Offset.Zero, size).contains(box.topLeft)).isTrue()
+            assertThat(Rect(Offset.Zero, size).contains(box.bottomRight)).isTrue()
+        }
+    }
+
+    @Test
+    fun `wezly dodawane jeden po drugim nie staja na sobie`() {
+        val view = BoardView(0f, 0f, 1f)
+        val nodes = mutableListOf<MindNode>()
+        repeat(40) { count ->
+            val at = MindMapView.newNodePlace(view, nodes, board, panel)
+            val next = node("n$count", at.x, at.y)
+            assertThat(nodes.filter { overlap(it, next) }).isEmpty()
+            nodes += next
+        }
+        // Dopóki jest gdzie, wszystkie na oczach i poza okienkiem.
+        nodes.map { view.onScreen(it) }.forEach { box ->
+            assertThat(box.overlaps(panel)).isFalse()
+            assertThat(box.left).isAtLeast(0f)
+            assertThat(box.bottom).isAtMost(board.height)
+        }
+    }
+
+    @Test
+    fun `widoczny wezel nie rusza planszy`() {
+        val view = BoardView(0f, 0f, 1f)
+        assertThat(MindMapView.revealed(view, node("n", 1500f, 700f), board, panel)).isNull()
+    }
+
+    @Test
+    fun `wezel spod okienka i spod klawiatury wyjezdza na widok`() {
+        val view = BoardView(0f, 0f, 1f)
+        val small = Size(2800f, 700f)
+        val raised = Rect(34f, 110f, 714f, 666f)
+        val cases = listOf(
+            Triple(node("pod okienkiem", 200f, 900f), board, panel),
+            Triple(node("pod klawiatura", 1500f, 1000f), small, raised),
+            Triple(node("za ekranem", 5000f, -3000f), board, panel),
+        )
+        for ((hidden, size, cover) in cases) {
+            val shown = MindMapView.revealed(view, hidden, size, cover)!!
+            val box = shown.onScreen(hidden)
+            assertThat(box.overlaps(cover)).isFalse()
+            assertThat(box.left).isAtLeast(0f)
+            assertThat(box.top).isAtLeast(0f)
+            assertThat(box.right).isAtMost(size.width)
+            assertThat(box.bottom).isAtMost(size.height)
+            // Za drugim razem plansza już stoi.
+            assertThat(MindMapView.revealed(shown, hidden, size, cover)).isNull()
+        }
+    }
+
+    @Test
+    fun `wezel wiekszy niz ekran nie kreci plansza w kolko`() {
+        val huge = node("n", 900f, 100f, width = 600f, height = 400f)
+        var view = BoardView(0f, 0f, 4f)
+        val small = Size(1000f, 600f)
+        MindMapView.revealed(view, huge, small, null)?.let { view = it }
+        assertThat(MindMapView.revealed(view, huge, small, null)).isNull()
+    }
+
+    @Test
+    fun `nowa galaz schodzi pod te, ktore juz stoja w kolumnie`() {
+        val column = listOf(node("a", 300f, 0f), node("b", 300f, 88f), node("c", 300f, 176f))
+
+        // Wszystkie na miejscu - nowa pod ostatnią.
+        assertThat(MindMapView.vacantBelow(column, 300f, 0f, 160f, 64f)).isEqualTo(264f)
+        // Środkowa zniknęła - nowa wchodzi w lukę, a nie na ostatnią.
+        assertThat(MindMapView.vacantBelow(column - column[1], 300f, 0f, 160f, 64f)).isEqualTo(88f)
+        // Pusta kolumna - tam, gdzie poproszono.
+        assertThat(MindMapView.vacantBelow(column, 900f, 5f, 160f, 64f)).isEqualTo(5f)
+    }
 }
