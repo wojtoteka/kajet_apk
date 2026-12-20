@@ -77,4 +77,22 @@ class TextBoxLayoutTest {
             assertThat(screen.height / zoom).isWithin(0.001f).of(boxH)
         }
     }
+
+    @Test
+    fun `nowe pole staje srodkiem tam, gdzie sie patrzy, i nie wystaje z kartki`() {
+        assertThat(TextBoxLayout.onSheet(300f, 400f, 220f, 44f, 595f, 842f)).isEqualTo(190f to 378f)
+        assertThat(TextBoxLayout.onSheet(10f, -50f, 220f, 44f, 595f, 842f)).isEqualTo(0f to 0f)
+        assertThat(TextBoxLayout.onSheet(590f, 900f, 220f, 44f, 595f, 842f)).isEqualTo(375f to 798f)
+    }
+
+    @Test
+    fun `kartka podjezdza tylko wtedy, gdy pola nie widac`() {
+        // Widać - stoi. Pod klawiaturą - w górę. Nad ekranem - w dół.
+        assertThat(TextBoxLayout.revealBy(100f, 200f, 10f, 500f)).isEqualTo(0f)
+        assertThat(TextBoxLayout.revealBy(450f, 600f, 10f, 500f)).isEqualTo(100f)
+        assertThat(TextBoxLayout.revealBy(-90f, 20f, 10f, 500f)).isEqualTo(-100f)
+        // Pole wyższe niż ekran: pokazuje dół i po przesunięciu już stoi.
+        assertThat(TextBoxLayout.revealBy(0f, 900f, 10f, 500f)).isEqualTo(400f)
+        assertThat(TextBoxLayout.revealBy(-400f, 500f, 10f, 500f)).isEqualTo(0f)
+    }
 }

@@ -15,6 +15,7 @@ import wojtoteka.ovh.kajet.core.design.InkPalette
 import wojtoteka.ovh.kajet.core.image.Bitmaps
 import wojtoteka.ovh.kajet.core.text.words
 import android.graphics.Bitmap
+import wojtoteka.ovh.kajet.core.model.HandwritingContent
 import wojtoteka.ovh.kajet.core.model.ImageElement
 import wojtoteka.ovh.kajet.core.model.InkStroke
 import wojtoteka.ovh.kajet.core.model.InkTool
@@ -33,6 +34,7 @@ import wojtoteka.ovh.kajet.editor.FieldChange
 import wojtoteka.ovh.kajet.editor.ImageChange
 import wojtoteka.ovh.kajet.editor.PageChange
 import wojtoteka.ovh.kajet.editor.ShapeChange
+import wojtoteka.ovh.kajet.editor.SheetChange
 import wojtoteka.ovh.kajet.editor.page
 import wojtoteka.ovh.kajet.editor.withPage
 import wojtoteka.ovh.kajet.ink.Strokes
@@ -121,9 +123,7 @@ class HandwritingViewModel(
     val editedBox: StateFlow<String?> = _editedBox.asStateFlow()
 
     // Zbieranie jednego pociągnięcia gumki
-    private var pendingRemoved = mutableListOf<Pair<Int, InkStroke>>()
-    private var pendingAdded = mutableListOf<InkStroke>()
-    private var pendingPage = -1
+    private var sweep: EraserSweep? = null
 
     fun selectTool(next: EditorTool) {
         _tool.value = next
@@ -204,7 +204,9 @@ class HandwritingViewModel(
                 height = sheet.height,
             )
         }
-        perform(PageChange(before = handwriting.pages, after = pages))
+        // Kartka dorosła sama, więc cofa się razem z tym, co ją wydłużyło.
+        // Osobny krok wyglądał jak „Cofnij", które nic nie robi.
+        performWithLast(PageChange(before = handwriting.pages, after = pages))
     }
 
     fun addPage() {
@@ -234,50 +236,20 @@ class HandwritingViewModel(
         removePage(handwriting.pages.lastIndex)
     }
 
-    fun setBackground(background: PageBackground) {
-        val document = document.value ?: return
-        val handwriting = document.handwriting ?: return
-        editWithoutHistory { it.copy(handwriting = handwriting.copy(background = background)) }
-    }
+    fun setBackground(background: PageBackground) = changeSheet { it.copy(background = background) }
 
     fun setPageMode(mode: PageMode) {
-        val handwriting = document.value?.handwriting ?: return
-        if (handwriting.pageMode == mode) return
-
-        // Tryb przewijania scala wszystkie strony w jedną, więc numer strony
-        // zapamiętany przez zaznaczenie przestaje istnieć. Bez tego obrys
-        // zaznaczenia sięgał poza spis stron przy rysowaniu.
+        // Strony się sklejają albo rozcinają, więc numer strony zapamiętany
+        // przez zaznaczenie przestaje istnieć. Bez tego obrys zaznaczenia
+        // sięgał poza spis stron przy rysowaniu.
         deselect()
+        changeSheet { PageModes.switched(it, mode) { UUID.randomUUID().toString() } }
+    }
 
-        if (mode == PageMode.A4 || handwriting.pages.size <= 1) {
-            editWithoutHistory { it.copy(handwriting = handwriting.copy(pageMode = mode)) }
-            return
-        }
-
-        var top = 0f
-        val strokes = mutableListOf<InkStroke>()
-        val boxes = mutableListOf<TextBoxElement>()
-        val images = mutableListOf<ImageElement>()
-        val shapes = mutableListOf<ShapeElement>()
-        for (sheet in handwriting.pages) {
-            strokes += sheet.strokes.map { it.translated(0f, top) }
-            boxes += sheet.texts.map { it.copy(y = it.y + top) }
-            images += sheet.images.map { it.copy(y = it.y + top) }
-            shapes += sheet.shapes.map { it.movedBy(0f, top) }
-            top += sheet.height
-        }
-
-        val merged = handwriting.pages.first().copy(
-            height = top,
-            strokes = strokes,
-            texts = boxes,
-            images = images,
-            shapes = shapes,
-            recognized = emptyList(),
-        )
-        editWithoutHistory {
-            it.copy(handwriting = handwriting.copy(pageMode = mode, pages = listOf(merged)))
-        }
+    private fun changeSheet(transform: (HandwritingContent) -> HandwritingContent) {
+        val before = document.value?.handwriting ?: return
+        val after = transform(before)
+        if (after != before) perform(SheetChange(before, after))
     }
 
     // Gumka
@@ -288,9 +260,9 @@ class HandwritingViewModel(
         if (wholeStroke) eraseShapes(page, x, y, radius)
 
         val sheet = document.value?.page(page) ?: return
-        if (pendingPage != page) {
+        if (sweep?.page != page) {
             flushPending()
-            pendingPage = page
+            sweep = EraserSweep(page, sheet.strokes)
         }
 
         val removed = mutableListOf<Pair<Int, InkStroke>>()
@@ -308,9 +280,7 @@ class HandwritingViewModel(
         // Zmieniamy dokument od razu, żeby gumka reagowała pod palcem,
         // ale do historii wpisujemy dopiero całe pociągnięcie.
         editWithoutHistory { StrokeChange(page, removed, added).applyTo(it) }
-        pendingRemoved += removed
-        pendingAdded.removeAll { stroke -> removed.any { it.second.id == stroke.id } }
-        pendingAdded += added
+        sweep?.cut(removed.map { it.second }, added)
     }
 
     private fun eraseShapes(page: Int, x: Float, y: Float, radius: Float) {
@@ -326,15 +296,11 @@ class HandwritingViewModel(
     fun eraseFinished() = flushPending()
 
     private fun flushPending() {
-        if (pendingPage >= 0 && pendingRemoved.isNotEmpty()) {
-            history.record(
-                StrokeChange(pendingPage, pendingRemoved.toList(), pendingAdded.toList()),
-            )
-            refreshButtons()
-        }
-        pendingRemoved = mutableListOf()
-        pendingAdded = mutableListOf()
-        pendingPage = -1
+        val change = sweep?.change()
+        sweep = null
+        if (change == null || readOnly.value) return
+        history.record(change)
+        refreshButtons()
     }
 
     // Lasso
@@ -509,11 +475,21 @@ class HandwritingViewModel(
     override fun undo() {
         super.undo()
         refreshSelection()
+        forgetMissing()
     }
 
     override fun redo() {
         super.redo()
         refreshSelection()
+        forgetMissing()
+    }
+
+    /** Pole, zdjęcie albo kształt, których po cofnięciu nie ma, nie są już wybrane. */
+    private fun forgetMissing() {
+        if (currentTextBox() == null) _editedBox.value = null
+        if (currentShape() == null) _selectedShape.value = null
+        val pages = document.value?.handwriting?.pages.orEmpty()
+        if (pages.none { sheet -> sheet.images.any { it.id == _editedImage.value } }) _editedImage.value = null
     }
 
     private fun refreshSelection() {
@@ -674,14 +650,16 @@ class HandwritingViewModel(
 
     // Pola tekstowe
 
+    /** Nowe pole; ([x], [y]) to jego środek - tam, gdzie się właśnie patrzy. */
     fun addTextBox(page: Int, x: Float, y: Float, argb: Int) {
         val sheet = document.value?.page(page) ?: return
+        val (left, top) = TextBoxLayout.onSheet(x, y, TEXT_BOX_WIDTH, TEXT_BOX_HEIGHT, sheet.width, sheet.height)
         val box = TextBoxElement(
             id = UUID.randomUUID().toString(),
-            x = x,
-            y = y,
-            width = 220f,
-            height = 44f,
+            x = left,
+            y = top,
+            width = TEXT_BOX_WIDTH,
+            height = TEXT_BOX_HEIGHT,
             text = "",
             color = argb,
         )
@@ -700,6 +678,18 @@ class HandwritingViewModel(
     }
 
     /**
+     * Pisanie w polu. Do historii idzie tak jak w notatce tekstowej: ciąg
+     * pisania bez przerwy to jeden krok. Dotąd nie było go tam wcale, więc
+     * cofnięcie wstawienia pola i ponowienie oddawało pole puste.
+     */
+    fun typeInTextBox(page: Int, box: TextBoxElement) {
+        val sheet = document.value?.page(page) ?: return
+        val boxes = sheet.texts.map { if (it.id == box.id) box else it }
+        if (boxes == sheet.texts) return
+        perform(FieldChange(page, sheet.texts, boxes, typedIn = box.id), mergeable = true)
+    }
+
+    /**
      * Domyka przeciąganie albo rozciąganie pola: [before] to pole sprzed
      * gestu. Zwykłe [updateTextBox] z historią nie umie tego zapisać, bo w
      * trakcie gestu dokument ma już położenia pośrednie i „przed" wyszłoby
@@ -715,15 +705,17 @@ class HandwritingViewModel(
     /**
      * Blok kodu na kartce to pole tekstowe w maszynowym kroju na ciemnej
      * płytce - od razu szersze, bo kod rzadko mieści się w wizytówce.
+     * ([x], [y]) to środek, jak w [addTextBox].
      */
     fun addCodeBox(page: Int, x: Float, y: Float, argb: Int, background: Int) {
         val sheet = document.value?.page(page) ?: return
+        val (left, top) = TextBoxLayout.onSheet(x, y, CODE_BOX_WIDTH, CODE_BOX_HEIGHT, sheet.width, sheet.height)
         val box = TextBoxElement(
             id = UUID.randomUUID().toString(),
-            x = x,
-            y = y,
-            width = 340f,
-            height = 140f,
+            x = left,
+            y = top,
+            width = CODE_BOX_WIDTH,
+            height = CODE_BOX_HEIGHT,
             text = "",
             color = argb,
             font = NoteFont.MONO,
@@ -810,11 +802,13 @@ class HandwritingViewModel(
                 } else {
                     width * 0.75f
                 }
+                // Punkt z przycisku to środek zdjęcia, nie jego róg.
+                val (left, top) = TextBoxLayout.onSheet(x, y, width, height, sheet.width, sheet.height)
                 val image = ImageElement(
                     id = UUID.randomUUID().toString(),
                     asset = name,
-                    x = x.coerceIn(0f, (sheet.width - width).coerceAtLeast(0f)),
-                    y = y.coerceIn(0f, (sheet.height - height).coerceAtLeast(0f)),
+                    x = left,
+                    y = top,
                     width = width,
                     height = height,
                 )
@@ -883,6 +877,11 @@ class HandwritingViewModel(
 
     companion object {
         const val GROW_THRESHOLD = 90f
+
+        private const val TEXT_BOX_WIDTH = 220f
+        private const val TEXT_BOX_HEIGHT = 44f
+        private const val CODE_BOX_WIDTH = 340f
+        private const val CODE_BOX_HEIGHT = 140f
 
         internal fun pensFrom(
             saved: RememberedPen,

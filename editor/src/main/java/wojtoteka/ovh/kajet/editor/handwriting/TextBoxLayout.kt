@@ -42,6 +42,30 @@ object TextBoxLayout {
         height = height * zoom,
     )
 
+    /** Lewy górny róg rzeczy o środku w ([x], [y]), dosuniętej do kartki. */
+    fun onSheet(
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        sheetWidth: Float,
+        sheetHeight: Float,
+    ): Pair<Float, Float> = Pair(
+        (x - width / 2f).coerceIn(0f, (sheetWidth - width).coerceAtLeast(0f)),
+        (y - height / 2f).coerceIn(0f, (sheetHeight - height).coerceAtLeast(0f)),
+    )
+
+    /**
+     * O ile kartka ma podjechać, żeby pole było widać: [top] i [bottom] pola
+     * oraz wolny kawałek ekranu od [from] do [to], wszystko w pikselach. Zero,
+     * gdy już je widać. Pole wyższe niż ekran pokazuje dół - tam się pisze.
+     */
+    fun revealBy(top: Float, bottom: Float, from: Float, to: Float): Float = when {
+        bottom > to -> bottom - to
+        top < from -> (top - from).coerceAtLeast(bottom - to)
+        else -> 0f
+    }
+
     /** Wysokość wiersza w pikselach ekranu: maleje razem z glifem. */
     fun linePx(fontSize: Float, zoom: Float): Float = fontSize * zoom * LINE_RATIO
 

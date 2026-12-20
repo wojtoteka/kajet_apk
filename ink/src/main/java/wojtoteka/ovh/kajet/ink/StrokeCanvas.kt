@@ -94,7 +94,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
             rebuildStrokes()
             // Pages arrive from the model after the view has been sized, so fitting the
             // width has to work from here too.
-            if (!fitted && value.isNotEmpty() && width > 0) fitWidth()
+            placeFirstTime()
             invalidate()
         }
 
@@ -315,6 +315,41 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         setView(x, y, scale)
     }
 
+    private var returning: FloatArray? = null
+
+    /**
+     * Wraca do miejsca z poprzedniego otwarcia notatki. [forWidth] to
+     * szerokość ekranu z tamtej chwili: w drugim ustawieniu tabletu
+     * przybliżenie zmienia się tak, żeby w oknie było tyle samo kartki.
+     * Czeka na rozmiar i strony, bo bez nich nie ma do czego się dosunąć.
+     */
+    fun returnTo(x: Float, y: Float, scale: Float, forWidth: Float) {
+        returning = floatArrayOf(x, y, scale, forWidth)
+        placeFirstTime()
+    }
+
+    private fun placeFirstTime() {
+        if (fitted || width == 0 || pages.isEmpty()) return
+        val back = returning
+        if (back == null) {
+            fitWidth()
+            return
+        }
+        returning = null
+        fitted = true
+        setView(back[0], back[1], back[2] * width / back[3])
+        // Kartek mogło od tamtej pory ubyć na innym urządzeniu.
+        clampView()
+        refreshMatrices()
+        listener?.viewChanged(offsetX, offsetY, zoom)
+    }
+
+    /** Przesuwa kartkę o [pixels] w górę ekranu. */
+    fun scrollBy(pixels: Float) {
+        setView(offsetX, offsetY + pixels / zoom, zoom)
+        listener?.viewChanged(offsetX, offsetY, zoom)
+    }
+
     private fun refreshMatrices() {
         docToView.reset()
         docToView.postTranslate(-offsetX, -offsetY)
@@ -327,7 +362,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (!fitted && w > 0) fitWidth()
+        placeFirstTime()
         refreshMatrices()
     }
 

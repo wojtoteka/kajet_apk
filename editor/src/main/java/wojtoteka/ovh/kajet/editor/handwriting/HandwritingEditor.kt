@@ -64,7 +64,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,6 +104,7 @@ import wojtoteka.ovh.kajet.core.model.ShapeKind
 import wojtoteka.ovh.kajet.core.model.TextBoxElement
 import wojtoteka.ovh.kajet.core.model.NoteAlign
 import wojtoteka.ovh.kajet.storage.FingerBehavior
+import wojtoteka.ovh.kajet.storage.RememberedView
 import wojtoteka.ovh.kajet.core.text.LocalStrings
 import wojtoteka.ovh.kajet.core.text.clipboardStrokes
 import wojtoteka.ovh.kajet.core.text.eraserSizeOf
@@ -205,11 +208,25 @@ fun HandwritingEditor(
     // Zapis przy wyjściu z aplikacji, zanim system uśpi tablet.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
+        // Miejsce w zeszycie wraca przy następnym otwarciu - bez tego długa
+        // notatka zaczynała się zawsze od pierwszej strony.
+        fun keepView() {
+            val view = canvas.value ?: return
+            if (viewRemembered) {
+                model.rememberView(RememberedView(view.offsetX, view.offsetY, view.zoom, view.width.toFloat()))
+            }
+        }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) model.saveNow()
+            if (event == Lifecycle.Event.ON_STOP) {
+                keepView()
+                model.saveNow()
+            }
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+        onDispose {
+            keepView()
+            owner.lifecycle.removeObserver(observer)
+        }
     }
 
     // Przycisk wstecz systemu ma wracać do biblioteki, a nie zamykać aplikacji.
@@ -237,41 +254,34 @@ fun HandwritingEditor(
     val narrow = LocalConfiguration.current.screenWidthDp < 600
 
     /*
-     * Miejsce na nową rzecz: kartka i punkt w JEJ współrzędnych, tam gdzie
-     * człowiek właśnie patrzy. Wcześniej wszystko szło na stronę 0 ze
-     * współrzędną całego dokumentu - na ekranie wyglądało dobrze, ale w
-     * pliku (i w PDF) pole lądowało kilometr pod pierwszą kartką.
+     * Miejsce na nową rzecz: kartka i punkt w JEJ współrzędnych, na środku tego,
+     * na co człowiek właśnie patrzy. [part] to miejsce w pionie, gdy nie ma to
+     * być sam środek: pole do pisania od razu wysuwa klawiaturę, więc staje
+     * wyżej, w tej połowie, która zostanie na wierzchu.
      */
-    val visibleSpot: () -> Triple<Int, Float, Float> = spot@{
-        val pages = handwriting?.pages ?: return@spot Triple(0, 60f, 60f)
-        val docY = offsetY + 100f
+    fun visibleSpot(part: Float = 0.5f): Triple<Int, Float, Float> {
+        val pages = handwriting?.pages.orEmpty()
+        val view = canvas.value
+        val scale = view?.zoom?.takeIf { it > 0f }
+        if (pages.isEmpty() || view == null || scale == null) return Triple(0, 60f, 60f)
+        val docX = view.offsetX + view.width / scale / 2f
+        val docY = view.offsetY + view.height / scale * part
         var top = 0f
-        pages.forEachIndexed { index, sheet ->
-            val bottom = top + sheet.height
-            if (docY < bottom + StrokeCanvas.PAGE_GAP / 2f) {
-                return@spot Triple(
-                    index,
-                    (offsetX + 80f).coerceIn(0f, (sheet.width - 240f).coerceAtLeast(0f)),
-                    (docY - top).coerceIn(0f, (sheet.height - 80f).coerceAtLeast(0f)),
-                )
+        for ((index, sheet) in pages.withIndex()) {
+            if (docY < top + sheet.height + StrokeCanvas.PAGE_GAP / 2f || index == pages.lastIndex) {
+                return Triple(index, docX, docY - top)
             }
             top += sheet.height + StrokeCanvas.PAGE_GAP
         }
-        val last = pages.last()
-        val lastTop = top - (last.height + StrokeCanvas.PAGE_GAP)
-        Triple(
-            pages.lastIndex,
-            60f,
-            (docY - lastTop).coerceIn(0f, (last.height - 80f).coerceAtLeast(0f)),
-        )
+        return Triple(0, docX, docY)
     }
 
     val onTextBox = {
-        val (page, x, y) = visibleSpot()
+        val (page, x, y) = visibleSpot(ABOVE_KEYBOARD)
         model.addTextBox(page = page, x = x, y = y, argb = colors.text.toArgb())
     }
     val onCodeBox = {
-        val (page, x, y) = visibleSpot()
+        val (page, x, y) = visibleSpot(ABOVE_KEYBOARD)
         model.addCodeBox(
             page = page,
             x = x,
@@ -290,25 +300,11 @@ fun HandwritingEditor(
         model.rememberPhotoTarget(page, x, y)
         onPhotoFromCamera()
     }
-    /*
-      Środek tego, co widać na ekranie - tam staje wklejone. Strona i punkt
-      w JEJ układzie, jak przy polu tekstowym; resztę (dosunięcie do kartki)
-      załatwia model.
-    */
-    val onPaste = paste@{
-        val pages = handwriting?.pages ?: return@paste
-        val view = canvas.value ?: return@paste
-        val scale = view.zoom.takeIf { it > 0f } ?: return@paste
-        val docX = view.offsetX + view.width / scale / 2f
-        val docY = view.offsetY + view.height / scale / 2f
-        var top = 0f
-        for ((index, sheet) in pages.withIndex()) {
-            if (docY < top + sheet.height + StrokeCanvas.PAGE_GAP / 2f || index == pages.lastIndex) {
-                model.paste(index, docX, docY - top)
-                return@paste
-            }
-            top += sheet.height + StrokeCanvas.PAGE_GAP
-        }
+    // Wklejone też staje na środku tego, co widać; resztę (dosunięcie do
+    // kartki) załatwia model.
+    val onPaste = {
+        val (page, x, y) = visibleSpot()
+        model.paste(page, x, y)
     }
     /*
       Klawiatura podpięta do tabletu: Ctrl+Z / Ctrl+Y (i Ctrl+Shift+Z) cofają
@@ -373,8 +369,36 @@ fun HandwritingEditor(
                 .heightIn(max = 560.dp)
         }
             if (handwriting != null) {
+                /*
+                  Pole, w którym się pisze, ma być widać. Stuknięte u dołu kartki
+                  znikało pod klawiaturą i pisało się na ślepo. Kartka podjeżdża,
+                  gdy pole się otwiera, gdy wysuwa się klawiatura i gdy rośnie
+                  samo pole; pasek pisma na dole też zabiera swoje.
+                */
+                var canvasHeight by remember { mutableFloatStateOf(0f) }
+                val typedBox = editedBox?.let { model.currentTextBox() }
+                val density = LocalDensity.current
+                LaunchedEffect(editedBox, canvasHeight, typedBox?.second?.height) {
+                    val (page, box) = typedBox ?: return@LaunchedEffect
+                    val view = canvas.value ?: return@LaunchedEffect
+                    if (canvasHeight <= 0f) return@LaunchedEffect
+                    val pageTop = handwriting.pages.take(page).fold(0f) { sum, sheet ->
+                        sum + sheet.height + StrokeCanvas.PAGE_GAP
+                    }
+                    val top = (box.y + pageTop - view.offsetY) * view.zoom
+                    val by = TextBoxLayout.revealBy(
+                        top = top,
+                        bottom = top + box.height * view.zoom,
+                        from = with(density) { 12.dp.toPx() },
+                        to = canvasHeight - with(density) { FORMAT_BAR_SPACE.toPx() },
+                    )
+                    if (by != 0f) view.scrollBy(by)
+                }
+
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { canvasHeight = it.height.toFloat() },
                     factory = { context ->
                         StrokeCanvas(context).also { view ->
                             canvas.value = view
@@ -444,7 +468,11 @@ fun HandwritingEditor(
                             // a nie w `update`: dopasowanie do szerokości robi
                             // się przy pierwszym nadaniu rozmiaru i bez tego
                             // zdążyłoby nadpisać zapamiętane położenie.
-                            if (viewRemembered) view.restoreView(offsetX, offsetY, zoom)
+                            if (viewRemembered) {
+                                view.restoreView(offsetX, offsetY, zoom)
+                            } else {
+                                model.rememberedView()?.let { view.returnTo(it.x, it.y, it.zoom, it.width) }
+                            }
                         }
                     },
                     update = { view ->
@@ -483,6 +511,9 @@ fun HandwritingEditor(
                     edited = editedBox,
                     onEdit = model::editTextBox,
                     onChange = { page, box, toHistory -> model.updateTextBox(page, box, toHistory) },
+                    onType = model::typeInTextBox,
+                    onUndo = model::undo,
+                    onRedo = model::redo,
                     onCommit = { page, before, after -> model.commitTextBox(page, before, after) },
                     onDelete = { page, id -> model.removeTextBox(page, id) },
                 )
@@ -730,6 +761,12 @@ fun HandwritingEditor(
         }
     }
 }
+
+/** Pas u dołu kartki, który zajmuje pasek pisma otwartego pola. */
+private val FORMAT_BAR_SPACE = 84.dp
+
+/** Wysokość ekranu, na której staje nowe pole - nad klawiaturą, która zaraz wyjedzie. */
+private const val ABOVE_KEYBOARD = 0.3f
 
 @Composable
 private fun DrawingRail(

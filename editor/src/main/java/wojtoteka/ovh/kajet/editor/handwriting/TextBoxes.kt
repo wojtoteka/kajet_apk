@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -14,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -34,6 +34,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -45,7 +47,10 @@ import wojtoteka.ovh.kajet.core.model.TextBoxElement
 import wojtoteka.ovh.kajet.core.model.NoteAlign
 import wojtoteka.ovh.kajet.core.text.LocalStrings
 import wojtoteka.ovh.kajet.editor.penWritingSurface
+import wojtoteka.ovh.kajet.editor.scaledFromContent
+import wojtoteka.ovh.kajet.editor.undoKeys
 import wojtoteka.ovh.kajet.ink.StrokeCanvas
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import wojtoteka.ovh.kajet.core.text.TabStops
 
@@ -58,6 +63,10 @@ fun TextBoxesOnPage(
     edited: String?,
     onEdit: (String?) -> Unit,
     onChange: (page: Int, box: TextBoxElement, toHistory: Boolean) -> Unit,
+    /** Wpisany tekst - krok historii, w odróżnieniu od ruchu palca w [onChange]. */
+    onType: (page: Int, box: TextBoxElement) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onCommit: (page: Int, before: TextBoxElement, after: TextBoxElement) -> Unit,
     onDelete: (page: Int, id: String) -> Unit,
 ) {
@@ -74,6 +83,9 @@ fun TextBoxesOnPage(
                 edited = edited == box.id,
                 onEdit = { onEdit(if (edited == box.id) null else box.id) },
                 onChange = { next, toHistory -> onChange(index, next, toHistory) },
+                onType = { next -> onType(index, next) },
+                onUndo = onUndo,
+                onRedo = onRedo,
                 onCommit = { before, after -> onCommit(index, before, after) },
                 onDelete = { onDelete(index, box.id) },
             )
@@ -92,6 +104,9 @@ private fun TextBoxOnSheet(
     edited: Boolean,
     onEdit: () -> Unit,
     onChange: (TextBoxElement, Boolean) -> Unit,
+    onType: (TextBoxElement) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onCommit: (before: TextBoxElement, after: TextBoxElement) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -154,56 +169,73 @@ private fun TextBoxOnSheet(
                 },
             ),
     ) {
-            val style = TextStyle(
-                fontFamily = fontFamilyFor(box.font),
-                fontSize = with(density) { (box.fontSize * zoom).toSp() },
-                /*
-                  Wysokość wiersza w em, nie w stałych sp z kroju body/code.
+            /*
+              Tekst układany w mierze kartki i dopiero skalowany, jak hasło
+              w węźle mapy: układany od nowa przy każdej klatce szczypania
+              łamał wiersze raz tak, raz inaczej.
 
-                  Material scala nieustawione pola z LocalTextStyle - body
-                  ma lineHeight = 24.sp, code 22.sp. copy zostawia tę ramkę,
-                  a fontSize maleje z zoomem. Compose układa glify w 24.sp
-                  od góry, a pole przycina resztę: przy oddalaniu litery
-                  znikają. em trzyma 1.3× fontSize na każdym zoomie, także
-                  w bloku CODE (ten sam kroj).
-                */
-                lineHeight = TextBoxLayout.LINE_RATIO.em,
-                color = Color(box.color),
-                fontWeight = if (box.bold) FontWeight.SemiBold else FontWeight.Normal,
-                fontStyle = if (box.italic) FontStyle.Italic else FontStyle.Normal,
-                textDecoration = if (box.underline) TextDecoration.Underline else null,
-                textAlign = when (box.align) {
-                    NoteAlign.LEFT -> TextAlign.Start
-                    NoteAlign.CENTER -> TextAlign.Center
-                    NoteAlign.RIGHT -> TextAlign.End
-                },
-            )
-            // Wyściółka w dp×zoom, nie sztywne 4.dp: przy oddalaniu stała
-            // krawędź zjadała glify, a ramka i tekst rozjeżdżały się.
-            val pad = TextBoxLayout.PAD_DP.dp * zoom
-            val field = Modifier
-                .fillMaxSize()
-                .clipToBounds()
-                .padding(pad)
+              Kursor ma na ekranie zawsze 2 dp - stąd gęstość podzielona przez
+              przybliżenie.
+            */
+            val fieldDensity = Density(density.density / zoom, density.fontScale)
+            val pad = with(density) { TextBoxLayout.PAD_DP.dp.toPx() }
+            CompositionLocalProvider(LocalDensity provides fieldDensity) {
+                val style = TextStyle(
+                    fontFamily = fontFamilyFor(box.font),
+                    fontSize = with(fieldDensity) { box.fontSize.toSp() },
+                    textMotion = TextMotion.Animated,
+                    /*
+                      Wysokość wiersza w em, nie w stałych sp z kroju body/code.
 
-            if (edited) {
-                BasicTextField(
-                    value = box.text,
-                    onValueChange = { onChange(box.copy(text = it), false) },
-                    textStyle = style,
-                    cursorBrush = SolidColor(Kajet.colors.accent),
-                    visualTransformation = TabStops(),
-                    modifier = field.focusRequester(focus),
+                      Material scala nieustawione pola z LocalTextStyle - body
+                      ma lineHeight = 24.sp, code 22.sp. Pismo pola ma swój
+                      rozmiar i wiersz musi iść za nim, inaczej pole przycina
+                      litery. Ten sam kłopot miały węzły mapy.
+                    */
+                    lineHeight = TextBoxLayout.LINE_RATIO.em,
+                    color = Color(box.color),
+                    fontWeight = if (box.bold) FontWeight.SemiBold else FontWeight.Normal,
+                    fontStyle = if (box.italic) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (box.underline) TextDecoration.Underline else null,
+                    textAlign = when (box.align) {
+                        NoteAlign.LEFT -> TextAlign.Start
+                        NoteAlign.CENTER -> TextAlign.Center
+                        NoteAlign.RIGHT -> TextAlign.End
+                    },
                 )
-                LaunchedEffect(box.id) { runCatching { focus.requestFocus() } }
-            } else if (box.text.isNotEmpty()) {
-                Text(text = box.text, style = style, modifier = field)
-            } else {
-                Text(
-                    text = words.textBox,
-                    style = style.copy(color = Kajet.colors.muted),
-                    modifier = field,
-                )
+                val field = Modifier
+                    .scaledFromContent(box.width, box.height, zoom)
+                    .clipToBounds()
+                    .padding(with(fieldDensity) { pad.toDp() })
+
+                if (edited) {
+                    BasicTextField(
+                        value = box.text,
+                        onValueChange = { onType(current.copy(text = it)) },
+                        /*
+                          Pole rośnie razem z tekstem. Miało stałą wysokość na
+                          jeden wiersz z kawałkiem i wszystko poniżej znikało -
+                          po skończonym pisaniu widać było tylko początek.
+                        */
+                        onTextLayout = { layout ->
+                            val needed = ceil(layout.multiParagraph.height + 2 * pad)
+                            if (needed > current.height + 1f) onType(current.copy(height = needed))
+                        },
+                        textStyle = style,
+                        cursorBrush = SolidColor(Kajet.colors.accent),
+                        visualTransformation = TabStops(),
+                        modifier = field.undoKeys(onUndo, onRedo).focusRequester(focus),
+                    )
+                    LaunchedEffect(box.id) { runCatching { focus.requestFocus() } }
+                } else if (box.text.isNotEmpty()) {
+                    Text(text = box.text, style = style, modifier = field)
+                } else {
+                    Text(
+                        text = words.textBox,
+                        style = style.copy(color = Kajet.colors.muted),
+                        modifier = field,
+                    )
+                }
             }
 
             if (edited) {
