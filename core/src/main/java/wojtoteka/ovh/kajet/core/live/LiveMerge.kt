@@ -405,7 +405,7 @@ object LiveMerge {
 
     // --- Scalanie tekstu ---
 
-    private class Hunk(var oS: Int, var oE: Int, var aS: Int, var aE: Int, val side: Int = 0)
+    internal class Hunk(var oS: Int, var oE: Int, var aS: Int, var aE: Int, val side: Int = 0)
 
     /** Dzieli tekst na wiersze razem ze znakiem końca - złączenie oddaje całość. */
     fun splitLines(text: String): List<String> {
@@ -446,7 +446,7 @@ object LiveMerge {
     }
 
     /** Różnica metodą Myersa; null, gdy ciągi różnią się bardziej niż [maxEdits]. */
-    private fun editHunks(n: Int, m: Int, maxEdits: Int, same: (Int, Int) -> Boolean): List<Hunk>? {
+    internal fun editHunks(n: Int, m: Int, maxEdits: Int, same: (Int, Int) -> Boolean): List<Hunk>? {
         var start = 0
         while (start < n && start < m && same(start, start)) start++
         var endN = n

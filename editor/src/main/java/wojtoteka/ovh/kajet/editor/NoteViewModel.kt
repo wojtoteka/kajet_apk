@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import wojtoteka.ovh.kajet.core.ai.AiHooks
 import wojtoteka.ovh.kajet.core.awaria.failureHandler
+import wojtoteka.ovh.kajet.core.model.MindMapContent
 import wojtoteka.ovh.kajet.core.model.NoteDocument
 import wojtoteka.ovh.kajet.core.model.NoteTitles
 import wojtoteka.ovh.kajet.core.text.words
@@ -255,6 +256,16 @@ open class NoteViewModel(
         markChanged()
     }
 
+    /** Zmiana wynikająca z poprzedniej - „Cofnij" zabiera obie naraz. */
+    protected fun performWithLast(change: Change) {
+        if (_readOnly.value) return
+        val current = _document.value ?: return
+        _document.value = change.applyTo(current)
+        history.extend(change)
+        refreshButtons()
+        markChanged()
+    }
+
     fun editWithoutHistory(transform: (NoteDocument) -> NoteDocument) {
         if (_readOnly.value) return
         val current = _document.value ?: return
@@ -434,7 +445,23 @@ open class NoteViewModel(
 
     /** Notatkę zmienił asystent i synchronizacja ją już ściągnęła. */
     override suspend fun reloadAfterAi() {
+        val before = _document.value
         load()
+        recordAi(before, _document.value)
+    }
+
+    /*
+      Zmiana asystenta jest krokiem historii jak każda inna. Bez tego „Cofnij"
+      przeskakiwało przez nią do wcześniejszej pracy, a „Ponów" nie umiało jej
+      oddać - w historii nie było po niej śladu.
+    */
+    private fun recordAi(before: NoteDocument?, after: NoteDocument?) {
+        if (before == null || after == null) return
+        val text = TextChange(before.text?.markdown.orEmpty(), after.text?.markdown.orEmpty())
+        if (text.before != text.after) history.record(text)
+        val map = MapChange(before.mindMap ?: MindMapContent(), after.mindMap ?: MindMapContent())
+        if (map.before.nodes != map.after.nodes || map.before.edges != map.after.edges) history.record(map)
+        refreshButtons()
     }
 
     /**
@@ -446,6 +473,7 @@ open class NoteViewModel(
      */
     override suspend fun undoAi(): Boolean {
         val previous = beforeAi ?: return false
+        recordAi(_document.value, previous)
         _document.value = previous
         _saveState.value = SaveState.CHANGED
         save()

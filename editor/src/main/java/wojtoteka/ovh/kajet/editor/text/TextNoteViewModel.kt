@@ -525,7 +525,14 @@ class TextNoteViewModel(
 
     // Zapis także wtedy, gdy na ekranie nic się nie zmienia: na dysku może
     // leżeć wersja ściągnięta z serwera, a ma leżeć ta z ekranu.
+    //
+    // Wynik asystenta i jego sprzątnięcie (Esc) to kroki historii jak każde
+    // inne - „Cofnij" zdejmuje najpierw je, a dopiero potem własne pisanie.
     private fun setInlineMarkdown(markdown: String) {
+        if (markdown != this.markdown) {
+            setContent(markdown)
+            return
+        }
         editWithoutHistory { current ->
             current.copy(text = (current.text ?: TextContent()).copy(markdown = markdown))
         }

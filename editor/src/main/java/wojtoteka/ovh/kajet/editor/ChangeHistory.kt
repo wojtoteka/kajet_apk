@@ -1,8 +1,11 @@
 package wojtoteka.ovh.kajet.editor
 
+import wojtoteka.ovh.kajet.core.model.HandwritingContent
 import wojtoteka.ovh.kajet.core.model.ImageElement
 import wojtoteka.ovh.kajet.core.model.InkStroke
+import wojtoteka.ovh.kajet.core.model.MindEdge
 import wojtoteka.ovh.kajet.core.model.MindMapContent
+import wojtoteka.ovh.kajet.core.model.MindNode
 import wojtoteka.ovh.kajet.core.model.NoteDocument
 import wojtoteka.ovh.kajet.core.model.NotePage
 import wojtoteka.ovh.kajet.core.model.ShapeElement
@@ -60,16 +63,35 @@ data class CompoundChange(val steps: List<Change>) : Change {
         steps.asReversed().fold(document) { current, step -> step.revert(current) }
 }
 
+/**
+ * Pola tekstowe na kartce. [typedIn] to pole, w którym się właśnie pisze:
+ * pisanie bez przerwy w jednym polu składa się w jeden krok cofania.
+ */
 data class FieldChange(
     val page: Int,
     val before: List<TextBoxElement>,
     val after: List<TextBoxElement>,
+    val typedIn: String? = null,
 ) : Change {
-    override fun applyTo(document: NoteDocument) =
-        document.withPage(page) { it.copy(texts = after) }
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
 
-    override fun revert(document: NoteDocument) =
-        document.withPage(page) { it.copy(texts = before) }
+    private fun moved(document: NoteDocument, from: List<TextBoxElement>, to: List<TextBoxElement>) =
+        document.withPage(page) {
+            val texts = Patch.list(it.texts, from, to, TextBoxElement.serializer(), { box -> box.id }) { old, new, now, merged ->
+                merged.copy(text = Patch.text(now.text, old.text, new.text))
+            }
+            it.copy(texts = texts)
+        }
+
+    fun mergedWith(next: Change): FieldChange? =
+        if (next is FieldChange && typedIn != null && next.typedIn == typedIn &&
+            next.page == page && next.before == after
+        ) {
+            copy(after = next.after)
+        } else {
+            null
+        }
 }
 
 data class ImageChange(
@@ -77,11 +99,13 @@ data class ImageChange(
     val before: List<ImageElement>,
     val after: List<ImageElement>,
 ) : Change {
-    override fun applyTo(document: NoteDocument) =
-        document.withPage(page) { it.copy(images = after) }
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
 
-    override fun revert(document: NoteDocument) =
-        document.withPage(page) { it.copy(images = before) }
+    private fun moved(document: NoteDocument, from: List<ImageElement>, to: List<ImageElement>) =
+        document.withPage(page) {
+            it.copy(images = Patch.list(it.images, from, to, ImageElement.serializer(), { image -> image.id }))
+        }
 }
 
 data class ShapeChange(
@@ -89,19 +113,49 @@ data class ShapeChange(
     val before: List<ShapeElement>,
     val after: List<ShapeElement>,
 ) : Change {
-    override fun applyTo(document: NoteDocument) =
-        document.withPage(page) { it.copy(shapes = after) }
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
 
-    override fun revert(document: NoteDocument) =
-        document.withPage(page) { it.copy(shapes = before) }
+    private fun moved(document: NoteDocument, from: List<ShapeElement>, to: List<ShapeElement>) =
+        document.withPage(page) {
+            it.copy(shapes = Patch.list(it.shapes, from, to, ShapeElement.serializer(), { shape -> shape.id }))
+        }
 }
 
 data class PageChange(
     val before: List<NotePage>,
     val after: List<NotePage>,
 ) : Change {
-    override fun applyTo(document: NoteDocument) = document.withPages(after)
-    override fun revert(document: NoteDocument) = document.withPages(before)
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
+
+    private fun moved(document: NoteDocument, from: List<NotePage>, to: List<NotePage>): NoteDocument {
+        val pages = document.handwriting?.pages ?: return document
+        return document.withPages(Patch.list(pages, from, to, NotePage.serializer(), { it.id }))
+    }
+}
+
+/**
+ * Ustawienia kartki: tło i tryb stron. Przejście na jedną długą stronę skleja
+ * wszystkie kartki, więc bez tego kroku nie dało się z niego wrócić.
+ */
+data class SheetChange(
+    val before: HandwritingContent,
+    val after: HandwritingContent,
+) : Change {
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
+
+    private fun moved(document: NoteDocument, from: HandwritingContent, to: HandwritingContent): NoteDocument {
+        val current = document.handwriting ?: return document
+        return document.copy(
+            handwriting = current.copy(
+                pageMode = if (from.pageMode == to.pageMode) current.pageMode else to.pageMode,
+                background = if (from.background == to.background) current.background else to.background,
+                pages = Patch.list(current.pages, from.pages, to.pages, NotePage.serializer(), { it.id }),
+            ),
+        )
+    }
 }
 
 /**
@@ -115,8 +169,11 @@ data class TextChange(
     val before: String,
     val after: String,
 ) : Change {
-    override fun applyTo(document: NoteDocument) = document.withMarkdown(after)
-    override fun revert(document: NoteDocument) = document.withMarkdown(before)
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
+
+    private fun moved(document: NoteDocument, from: String, to: String) =
+        document.withMarkdown(Patch.text(document.text?.markdown.orEmpty(), from, to))
 
     fun mergedWith(next: Change): TextChange? =
         if (next is TextChange && next.before == after) TextChange(before, next.after) else null
@@ -125,12 +182,34 @@ data class TextChange(
 private fun NoteDocument.withMarkdown(markdown: String): NoteDocument =
     copy(text = (text ?: TextContent()).copy(markdown = markdown))
 
+/** Zmiana mapy myśli. [typedIn] - węzeł, w którym się pisze, jak w [FieldChange]. */
 data class MapChange(
     val before: MindMapContent,
     val after: MindMapContent,
+    val typedIn: String? = null,
 ) : Change {
-    override fun applyTo(document: NoteDocument) = document.copy(mindMap = after)
-    override fun revert(document: NoteDocument) = document.copy(mindMap = before)
+    override fun applyTo(document: NoteDocument) = moved(document, before, after)
+    override fun revert(document: NoteDocument) = moved(document, after, before)
+
+    private fun moved(document: NoteDocument, from: MindMapContent, to: MindMapContent): NoteDocument {
+        val current = document.mindMap ?: MindMapContent()
+        val nodes = Patch.list(current.nodes, from.nodes, to.nodes, MindNode.serializer(), { it.id }) { old, new, now, merged ->
+            merged.copy(text = Patch.text(now.text, old.text, new.text))
+        }
+        val edges = Patch.list(current.edges, from.edges, to.edges, MindEdge.serializer(), { it.id })
+        // Linia do węzła, którego już nie ma, zostałaby w pliku na zawsze.
+        val ids = nodes.mapTo(HashSet()) { it.id }
+        return document.copy(
+            mindMap = current.copy(nodes = nodes, edges = edges.filter { it.fromId in ids && it.toId in ids }),
+        )
+    }
+
+    fun mergedWith(next: Change): MapChange? =
+        if (next is MapChange && typedIn != null && next.typedIn == typedIn && next.before == after) {
+            copy(after = next.after)
+        } else {
+            null
+        }
 }
 
 class ChangeHistory(private val maxSteps: Int = 120) {
@@ -155,6 +234,8 @@ class ChangeHistory(private val maxSteps: Int = 120) {
         val merged = when (val last = back.lastOrNull()) {
             is ShapeChange -> if (recent) last.mergedWith(change) else null
             is TextChange -> if (recent && mergeable && lastMergeable) last.mergedWith(change) else null
+            is FieldChange -> if (recent && mergeable && lastMergeable) last.mergedWith(change) else null
+            is MapChange -> if (recent && mergeable && lastMergeable) last.mergedWith(change) else null
             else -> null
         }
         lastRecordAt = now
@@ -170,13 +251,31 @@ class ChangeHistory(private val maxSteps: Int = 120) {
         forward.clear()
     }
 
+    /**
+     * Zmiana, która wynika z poprzedniej (nowa strona pod dopisaną kreską),
+     * cofa się razem z nią, a nie osobnym krokiem.
+     */
+    fun extend(change: Change) {
+        val last = back.removeLastOrNull()
+        if (last == null) {
+            record(change)
+            return
+        }
+        back.addLast(CompoundChange(listOf(last, change)))
+        lastRecordAt = 0L
+        forward.clear()
+    }
+
     fun undo(document: NoteDocument): NoteDocument? {
+        // Pisanie po cofnięciu to nowy krok, a nie ciąg dalszy starego.
+        lastRecordAt = 0L
         val change = back.removeLastOrNull() ?: return null
         forward.addLast(change)
         return change.revert(document)
     }
 
     fun redo(document: NoteDocument): NoteDocument? {
+        lastRecordAt = 0L
         val change = forward.removeLastOrNull() ?: return null
         back.addLast(change)
         return change.applyTo(document)
