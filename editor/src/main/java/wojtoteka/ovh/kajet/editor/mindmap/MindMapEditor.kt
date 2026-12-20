@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -497,21 +498,13 @@ fun MindMapEditor(
                 icon = KajetIcons.FitToView,
                 description = words.fitWholeMap,
                 onClick = {
-                    val shown = map?.nodes.orEmpty()
-                    if (shown.isEmpty() || boardSize.width == 0 || boardSize.height == 0) {
-                        offsetX = 0f
-                        offsetY = 0f
-                        zoom = 1f
-                    } else {
-                        val left = shown.minOf { it.x } - FIT_PAD
-                        val top = shown.minOf { it.y } - FIT_PAD
-                        val width = shown.maxOf { it.x + it.width } + FIT_PAD - left
-                        val height = shown.maxOf { it.y + it.height } + FIT_PAD - top
-                        zoom = minOf(boardSize.width / width, boardSize.height / height)
-                            .coerceIn(MindMapView.MIN_ZOOM, MindMapView.MAX_ZOOM)
-                        offsetX = left - (boardSize.width / zoom - width) / 2f
-                        offsetY = top - (boardSize.height / zoom - height) / 2f
-                    }
+                    show(
+                        MindMapView.fitted(
+                            nodes = map?.nodes.orEmpty(),
+                            board = board,
+                            panel = panelRect.takeIf { selectedNode != null },
+                        ),
+                    )
                 },
             )
 
@@ -1012,11 +1005,11 @@ private suspend fun PointerInputScope.detectPinch(
 /** Ile pikseli od linii jeszcze liczy się jako dotknięcie linii. */
 private const val EDGE_TOUCH_REACH = 22f
 
-/** Oddech wokół mapy przy zmieszczeniu jej całej w oknie. */
-private const val FIT_PAD = 40f
-
 /** Wysokość zwiniętego okienka węzła: nagłówek ze strzałką i wyściółka. */
 private val COLLAPSED_PANEL = 70.dp
+
+/** Odstęp uchwytu linii od krawędzi węzła - palec ma trafić w niego, nie w węzeł. */
+private val HANDLE_GAP = 10.dp
 
 /** Szerokość okienka węzła, gdy stoi w rogu planszy. */
 private val PANEL_WIDTH = 320.dp
@@ -1231,27 +1224,39 @@ private fun NodeOnBoard(
          */
         if (selected) {
             val side = with(density) { (26f * zoom).coerceIn(24f, 40f).toDp() }
+            val handleGap = with(density) { HANDLE_GAP.toPx() }
+            /*
+              Położenie palca liczymy względem lewego górnego rogu planszy, bo
+              model przelicza je potem na układ mapy. Zawsze ze świeżych miar:
+              gest żyje dłużej niż jedno złożenie ekranu i po przesunięciu
+              węzła albo planszy linia ruszałaby ze starego miejsca.
+            */
+            val startAt by rememberUpdatedState(onConnectStart)
+            val dragTo by rememberUpdatedState { finger: Offset ->
+                onConnectDrag(
+                    left + width + handleGap + finger.x,
+                    top + height / 2f - with(density) { side.toPx() } / 2f + finger.y,
+                )
+            }
             Box(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .offset { IntOffset((width / 2f).roundToInt() + 2, 0) }
+                    // Tuż za krawędzią węzła. Stał o pół jego szerokości dalej,
+                    // a linia kończyła się o tyle samo obok palca - im większy
+                    // węzeł, tym trudniej było nią w coś trafić.
+                    .offset { IntOffset((side.toPx() + handleGap).roundToInt(), 0) }
                     .size(side)
                     .background(colors.accent, RoundedCornerShape(percent = 50))
                     .border(2.dp, colors.sheet, RoundedCornerShape(percent = 50))
                     .semantics { contentDescription = words.dragToConnect }
                     .pointerInput(node.id) {
                         detectDragGestures(
-                            onDragStart = { onConnectStart() },
+                            onDragStart = { startAt() },
                             onDragEnd = { onConnectEnd() },
                             onDragCancel = { onConnectCancel() },
                         ) { change, _ ->
                             change.consume()
-                            // Położenie palca liczymy względem lewego górnego rogu
-                            // planszy, bo model przelicza je potem na układ mapy.
-                            onConnectDrag(
-                                left + width + change.position.x,
-                                top + height / 2f - side.toPx() / 2f + change.position.y,
-                            )
+                            dragTo(change.position)
                         }
                     },
                 contentAlignment = Alignment.Center,

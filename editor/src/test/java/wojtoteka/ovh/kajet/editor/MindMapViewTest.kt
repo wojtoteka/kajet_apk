@@ -146,6 +146,21 @@ class MindMapViewTest {
     }
 
     @Test
+    fun `dopasowana mapa miesci sie obok otwartego okienka`() {
+        val nodes = listOf(node("a", -900f, -200f), node("b", 1400f, 2300f), node("c", 100f, 40f))
+        for (cover in listOf(null, panel)) {
+            val view = MindMapView.fitted(nodes, board, cover)
+            nodes.map { view.onScreen(it) }.forEach { box ->
+                if (cover != null) assertThat(box.overlaps(cover)).isFalse()
+                assertThat(box.left).isAtLeast(0f)
+                assertThat(box.top).isAtLeast(0f)
+                assertThat(box.right).isAtMost(board.width)
+                assertThat(box.bottom).isAtMost(board.height)
+            }
+        }
+    }
+
+    @Test
     fun `nowa galaz schodzi pod te, ktore juz stoja w kolumnie`() {
         val column = listOf(node("a", 300f, 0f), node("b", 300f, 88f), node("c", 300f, 176f))
 

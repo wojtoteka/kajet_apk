@@ -79,6 +79,22 @@ object MindMapView {
         return view.copy(x = node.x - left / view.zoom, y = node.y - top / view.zoom)
     }
 
+    /** Widok, w którym cała mapa mieści się w miejscu niezasłoniętym okienkiem. */
+    fun fitted(nodes: List<MindNode>, board: Size, panel: Rect?): BoardView {
+        if (nodes.isEmpty() || board.width <= 0f || board.height <= 0f) return BoardView(0f, 0f, 1f)
+        val free = freeArea(board, panel)
+        val left = nodes.minOf { it.x } - FIT_PAD
+        val top = nodes.minOf { it.y } - FIT_PAD
+        val width = nodes.maxOf { it.x + it.width } + FIT_PAD - left
+        val height = nodes.maxOf { it.y + it.height } + FIT_PAD - top
+        val zoom = minOf(free.width / width, free.height / height).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        return BoardView(
+            x = left + width / 2f - free.center.x / zoom,
+            y = top + height / 2f - free.center.y / zoom,
+            zoom = zoom,
+        )
+    }
+
     private fun isClear(box: Rect, board: Size, panel: Rect?): Boolean =
         box.left >= 0f && box.top >= 0f && box.right <= board.width && box.bottom <= board.height &&
             (panel == null || !panel.overlaps(box))
@@ -170,4 +186,7 @@ object MindMapView {
         )
 
     private const val REACH = 8
+
+    /** Oddech wokół mapy przy zmieszczeniu jej całej w oknie. */
+    private const val FIT_PAD = 40f
 }
