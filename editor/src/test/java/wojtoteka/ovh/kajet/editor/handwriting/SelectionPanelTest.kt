@@ -26,12 +26,20 @@ class SelectionPanelTest {
 
     private val clicked = mutableListOf<String>()
 
-    private fun show(count: Int, clipboardCount: Int, canEdit: Boolean = true) {
+    private fun show(
+        count: Int,
+        clipboardCount: Int,
+        canEdit: Boolean = true,
+        onlyStrokes: Boolean = true,
+        clipboardOnlyStrokes: Boolean = true,
+    ) {
         rule.setContent {
             KajetTheme(darkTheme = false) {
                 SelectionPanel(
                     count = count,
                     clipboardCount = clipboardCount,
+                    onlyStrokes = onlyStrokes,
+                    clipboardOnlyStrokes = clipboardOnlyStrokes,
                     modifier = Modifier,
                     onCut = { clicked += "wytnij" },
                     onCopy = { clicked += "kopiuj" },
@@ -94,5 +102,23 @@ class SelectionPanelTest {
 
         rule.onNodeWithText("Kopiuj").assertExists()
         listOf("Wytnij", "Wklej", "Usuń").forEach { rule.onNodeWithText(it).assertDoesNotExist() }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1200dp")
+    fun `zaznaczenie ze zdjeciem albo polem liczy elementy`() {
+        show(count = 4, clipboardCount = 0, onlyStrokes = false)
+
+        rule.onNodeWithText("Zaznaczono 4 elementy").assertExists()
+        rule.onNodeWithText("Usuń").performClick()
+        assertThat(clicked).containsExactly("usun")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1200dp")
+    fun `schowek ze zdjeciem tez liczy elementy`() {
+        show(count = 0, clipboardCount = 5, clipboardOnlyStrokes = false)
+
+        rule.onNodeWithText("W schowku: 5 elementów").assertExists()
     }
 }

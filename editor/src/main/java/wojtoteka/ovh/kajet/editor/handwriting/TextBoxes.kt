@@ -69,11 +69,21 @@ fun TextBoxesOnPage(
     onRedo: () -> Unit,
     onCommit: (page: Int, before: TextBoxElement, after: TextBoxElement) -> Unit,
     onDelete: (page: Int, id: String) -> Unit,
+    /** Pola złapane lassem i właśnie przeciągane po stronie [movingPage]... */
+    moving: Set<String> = emptySet(),
+    movingPage: Int = -1,
+    /** ...przesunięte o tyle w układzie kartki. Dokument dostaje to po puszczeniu. */
+    shift: Offset = Offset.Zero,
 ) {
     var top = 0f
     pages.forEachIndexed { index, sheet ->
         val pageTop = top
-        sheet.texts.forEach { box ->
+        sheet.texts.forEach { placed ->
+            val box = if (index == movingPage && placed.id in moving) {
+                placed.copy(x = placed.x + shift.x, y = placed.y + shift.y)
+            } else {
+                placed
+            }
             TextBoxOnSheet(
                 box = box,
                 pageTop = pageTop,

@@ -37,6 +37,7 @@ import wojtoteka.ovh.kajet.editor.ShapeChange
 import wojtoteka.ovh.kajet.editor.SheetChange
 import wojtoteka.ovh.kajet.editor.page
 import wojtoteka.ovh.kajet.editor.withPage
+import wojtoteka.ovh.kajet.ink.PageObjects
 import wojtoteka.ovh.kajet.ink.Strokes
 import wojtoteka.ovh.kajet.ink.EditorTool
 import wojtoteka.ovh.kajet.ink.Brushes
@@ -116,6 +117,13 @@ class HandwritingViewModel(
     private val _selected = MutableStateFlow<List<InkStroke>>(emptyList())
     val selected: StateFlow<List<InkStroke>> = _selected.asStateFlow()
 
+    /**
+     * Zdjęcia, pola tekstowe i kształty złapane lassem razem z kreskami -
+     * po id, na tej samej stronie co kreski ([selectionPage]).
+     */
+    private val _selectedObjects = MutableStateFlow<Set<String>>(emptySet())
+    val selectedObjects: StateFlow<Set<String>> = _selectedObjects.asStateFlow()
+
     private val _selectionPage = MutableStateFlow(-1)
     val selectionPage: StateFlow<Int> = _selectionPage.asStateFlow()
 
@@ -180,18 +188,19 @@ class HandwritingViewModel(
         growIfNeeded(page)
     }
 
-    private fun growIfNeeded(page: Int) {
+    /**
+     * Dokłada stronę (albo wydłuża kartkę), gdy pismo dochodzi do dołu
+     * ostatniej. [reaching] - dół tego, co właśnie przyjechało na stronę
+     * razem z kreskami (przeciągnięte albo wklejone zdjęcie czy pole).
+     */
+    private fun growIfNeeded(page: Int, reaching: Float? = null) {
         val document = document.value ?: return
         val handwriting = document.handwriting ?: return
         if (page != handwriting.pages.lastIndex) return
         val sheet = handwriting.pages[page]
         val lowestInk = sheet.strokes.maxOfOrNull { it.bounds().bottom }
         val lowestShape = sheet.shapes.maxOfOrNull { ShapeGeometry.bounds(it).bottom }
-        val lowest = when {
-            lowestInk == null -> lowestShape ?: return
-            lowestShape == null -> lowestInk
-            else -> maxOf(lowestInk, lowestShape)
-        }
+        val lowest = listOfNotNull(lowestInk, lowestShape, reaching).maxOrNull() ?: return
         if (lowest < sheet.height - GROW_THRESHOLD) return
 
         val pages = handwriting.pages.toMutableList()
@@ -229,11 +238,6 @@ class HandwritingViewModel(
         // wskazywałby w pustkę, a obrys zaznaczenia leci przy rysowaniu kartki.
         deselect()
         perform(PageChange(before = handwriting.pages, after = pages))
-    }
-
-    fun removeLastPage() {
-        val handwriting = document.value?.handwriting ?: return
-        removePage(handwriting.pages.lastIndex)
     }
 
     fun setBackground(background: PageBackground) = changeSheet { it.copy(background = background) }
@@ -308,12 +312,28 @@ class HandwritingViewModel(
     fun selectWithLasso(page: Int, polygon: List<Float>) {
         val sheet = document.value?.page(page) ?: return
         val hit = sheet.strokes.filter { Strokes.inLasso(it, polygon) }
+        // Zdjęcia, pola i kształty łapią się tą samą miarą co kreski - dotąd
+        // zostawały na miejscu, kiedy przeciągało się resztę rysunku.
+        val objects = HashSet<String>()
+        sheet.images.filter { PageObjects.inLasso(it, polygon) }.mapTo(objects) { it.id }
+        sheet.texts.filter { PageObjects.inLasso(it, polygon) }.mapTo(objects) { it.id }
+        sheet.shapes.filter { PageObjects.inLasso(it, polygon) }.mapTo(objects) { it.id }
+        val any = hit.isNotEmpty() || objects.isNotEmpty()
         _selected.value = hit
-        _selectionPage.value = if (hit.isEmpty()) -1 else page
+        _selectedObjects.value = objects
+        _selectionPage.value = if (any) page else -1
+        if (any) {
+            // Ramka lassa zastępuje wybór pojedynczej rzeczy: pole w trakcie
+            // pisania albo zdjęcie z uchwytami ruszałyby się osobno.
+            _editedBox.value = null
+            _editedImage.value = null
+            _selectedShape.value = null
+        }
     }
 
     fun deselect() {
         _selected.value = emptyList()
+        _selectedObjects.value = emptySet()
         _selectionPage.value = -1
         _selectedShape.value = null
     }
@@ -326,37 +346,30 @@ class HandwritingViewModel(
     fun moveSelection(dx: Float, dy: Float): Boolean {
         val page = _selectionPage.value
         if (page < 0 || readOnly.value || (dx == 0f && dy == 0f)) return false
-        val sheet = document.value?.page(page) ?: return false
-        val ids = _selected.value.map { it.id }.toSet()
-        val positions = sheet.strokes.withIndex()
-            .filter { it.value.id in ids }
-            .map { it.index to it.value }
-        if (positions.isEmpty()) return false
-
-        val after = positions.map { it.second.translated(dx, dy) }
-        val byId = after.associateBy { it.id }
-        // Kreski zostają na swoich miejscach w spisie, bo kolejność to też
-        // kolejność rysowania.
-        editWithoutHistory { document ->
-            document.withPage(page) { current ->
-                current.copy(strokes = current.strokes.map { byId[it.id] ?: it })
-            }
-        }
-        _selected.value = after
-
-        val moved = StrokeChange(page, positions, after)
-        val settled = settle(page, after)
-        if (settled == null) {
-            history.record(moved)
-        } else {
-            editWithoutHistory { settled.applyTo(it) }
-            // Przesunięcie i dosunięcie do kartki to jeden ruch ręki,
-            // więc i jeden krok cofania.
-            history.record(CompoundChange(listOf(moved, settled)))
-        }
+        val moved = shiftSelection(page, dx, dy) ?: return false
+        val settled = settle(page)
+        // Przesunięcie i dosunięcie do kartki to jeden ruch ręki,
+        // więc i jeden krok cofania.
+        history.record(if (settled == null) moved else CompoundChange(listOf(moved, settled)))
         refreshButtons()
-        growIfNeeded(_selectionPage.value)
+        growIfNeeded(_selectionPage.value, reaching = StrokePlacement.outline(selectionNow())?.bottom)
         return true
+    }
+
+    private fun selectedStrokeIds(): Set<String> = _selected.value.mapTo(HashSet()) { it.id }
+
+    /**
+     * Przesuwa całe zaznaczenie na stronie [page] i zwraca zmianę do historii
+     * (już wykonaną), albo null, gdy nie było czego przesunąć.
+     */
+    private fun shiftSelection(page: Int, dx: Float, dy: Float): Change? {
+        val sheet = document.value?.page(page) ?: return null
+        val strokeIds = selectedStrokeIds()
+        val change = SelectionChanges.shift(page, sheet, strokeIds, _selectedObjects.value, dx, dy)
+            ?: return null
+        editWithoutHistory { SelectionChanges.inPlace(it, change) }
+        _selected.value = document.value?.page(page)?.strokes?.filter { it.id in strokeIds }.orEmpty()
+        return change
     }
 
     /*
@@ -365,73 +378,93 @@ class HandwritingViewModel(
       Przeciągnięte w dół albo w górę przez odstęp między stronami przechodzi
       na sąsiednią stronę - inaczej zostawało na starej, tylko poza nią, i
       kartka przycinała je do zera. Wyciągnięte na biurko z boku wraca na
-      kartkę. Zwraca zmianę do wykonania albo null, gdy zaznaczenie leży dobrze.
+      kartkę. Wykonuje zmianę i ją zwraca albo null, gdy zaznaczenie leży dobrze.
     */
-    private fun settle(page: Int, strokes: List<InkStroke>): Change? {
-        val handwriting = document.value?.handwriting ?: return null
+    private fun settle(page: Int): Change? {
+        val current = document.value ?: return null
+        val handwriting = current.handwriting ?: return null
         val sheets = handwriting.pages.map { Sheet(it.width, it.height) }
-        val landing = StrokePlacement.landing(strokes, page, sheets, StrokeCanvas.PAGE_GAP)
+        val landing = StrokePlacement.landing(
+            StrokePlacement.outline(selectionNow()),
+            page,
+            sheets,
+            StrokeCanvas.PAGE_GAP,
+        )
         if (landing.stays) return null
+        if (landing.page == page) return shiftSelection(page, landing.dx, landing.dy)
 
-        val sheet = handwriting.pages.getOrNull(page) ?: return null
-        val ids = strokes.map { it.id }.toSet()
-        val leaving = sheet.strokes.withIndex()
-            .filter { it.value.id in ids }
-            .map { it.index to it.value }
-        val arriving = leaving.map { it.second.translated(landing.dx, landing.dy) }
-
-        _selected.value = arriving
+        val strokeIds = selectedStrokeIds()
+        val change = SelectionChanges.move(
+            current,
+            from = page,
+            to = landing.page,
+            strokeIds = strokeIds,
+            objects = _selectedObjects.value,
+            dx = landing.dx,
+            dy = landing.dy,
+        ) ?: return null
+        editWithoutHistory { change.applyTo(it) }
+        _selected.value = document.value?.page(landing.page)?.strokes?.filter { it.id in strokeIds }.orEmpty()
         _selectionPage.value = landing.page
-        return if (landing.page == page) {
-            StrokeChange(page, leaving, arriving)
-        } else {
-            CompoundChange(
-                listOf(
-                    StrokeChange(page, removed = leaving),
-                    StrokeChange(landing.page, added = arriving),
-                ),
-            )
-        }
+        return change
     }
 
     fun deleteSelection() {
         val page = _selectionPage.value
         if (page < 0) return
         val sheet = document.value?.page(page) ?: return
-        val selectedIds = _selected.value.map { it.id }.toSet()
-        val removed = sheet.strokes.withIndex()
-            .filter { it.value.id in selectedIds }
-            .map { it.index to it.value }
-        if (removed.isEmpty()) return
-        perform(StrokeChange(page, removed = removed))
+        val change = SelectionChanges.removal(page, sheet, selectedStrokeIds(), _selectedObjects.value) ?: return
+        perform(change)
         deselect()
     }
 
-    /** Samo odznaczenie kresek - wybrany kształt zostaje, gdzie był. */
-    fun deselectStrokes() {
+    /**
+     * Odkłada samą ramkę lassa - kształt, pole czy zdjęcie wybrane
+     * stuknięciem zostają wybrane.
+     */
+    fun deselectLasso() {
         _selected.value = emptyList()
+        _selectedObjects.value = emptySet()
         _selectionPage.value = -1
     }
 
     // Schowek
 
-    /** Kreski w schowku. Jeden na całą aplikację - wkleja się też w innej notatce. */
-    val clipboard: StateFlow<List<InkStroke>> = StrokeClipboard.strokes
+    /** Zawartość schowka. Jeden na całą aplikację - wkleja się też w innej notatce. */
+    val clipboard: StateFlow<Clip> = StrokeClipboard.clip
 
     private val pasteSpots = PasteSpots()
 
-    /** Zaznaczone kreski tak, jak leżą teraz w dokumencie, a nie jak je zapamiętano. */
-    private fun selectedNow(): List<InkStroke> {
-        val sheet = document.value?.page(_selectionPage.value) ?: return emptyList()
-        val ids = _selected.value.map { it.id }.toSet()
-        return sheet.strokes.filter { it.id in ids }
+    /** Zaznaczenie tak, jak leży teraz w dokumencie, a nie jak je zapamiętano. */
+    private fun selectionNow(): Clip {
+        val sheet = document.value?.page(_selectionPage.value) ?: return Clip()
+        return SelectionChanges.picked(sheet, selectedStrokeIds(), _selectedObjects.value, from = path)
     }
 
     fun copySelection() {
-        val strokes = selectedNow()
-        if (strokes.isEmpty()) return
-        StrokeClipboard.put(strokes)
+        val clip = StrokeClipboard.put(selectionNow()) ?: return
         pasteSpots.reset()
+        keepImageFiles(clip)
+    }
+
+    /**
+     * Zawartość plików zdjęć ze schowka. Wczytana od razu, bo wycięte zdjęcie
+     * przestaje być w notatce potrzebne i jego plik znika przy jej zamknięciu
+     * - a wkleić je trzeba móc także potem, w innej notatce.
+     */
+    private fun keepImageFiles(clip: Clip) {
+        val from = clip.imagesFrom ?: return
+        val names = clip.images.map { it.asset }.distinct()
+        if (names.isEmpty()) return
+        // Wycięte i od razu zamknięte też ma dojechać, stąd NonCancellable.
+        viewModelScope.launch(failureHandler("schowek zdjęć")) {
+            withContext(NonCancellable) {
+                val data = names.mapNotNull { name ->
+                    runCatching { repo.readAttachment(from, name) }.getOrNull()?.let { name to it }
+                }.toMap()
+                StrokeClipboard.addImageData(clip, data)
+            }
+        }
     }
 
     /** Kopiuje i usuwa. W notatce tylko do odczytu zostaje samo kopiowanie. */
@@ -442,23 +475,60 @@ class HandwritingViewModel(
 
     /**
      * Wkleja schowek na stronę [page], środkiem w punkcie ([x], [y]) tej
-     * strony - tam, gdzie człowiek właśnie patrzy. Wklejone kreski są od razu
+     * strony - tam, gdzie człowiek właśnie patrzy. Wklejone jest od razu
      * zaznaczone, więc wystarczy przeciągnąć je palcem albo rysikiem na miejsce.
      */
     fun paste(page: Int, x: Float, y: Float) {
         if (readOnly.value) return
-        val strokes = StrokeClipboard.strokes.value
-        if (strokes.isEmpty()) return
+        val clip = StrokeClipboard.clip.value
+        if (clip.isEmpty) return
         val sheet = document.value?.page(page) ?: return
         val step = pasteSpots.next(page, x, y)
-        val placed = StrokePlacement.pasted(strokes, x + step, y + step, Sheet(sheet.width, sheet.height))
-        if (placed.isEmpty()) return
-        perform(StrokeChange(page = page, added = placed))
+        val placed = StrokePlacement.pasted(clip, x + step, y + step, Sheet(sheet.width, sheet.height))
+        if (placed.isEmpty) return
+        if (placed.images.isEmpty()) {
+            place(page, placed)
+            return
+        }
+        // Zdjęcie dostaje w tej notatce własny plik - także wklejone w tej samej:
+        // plik wyciętego znika przy zamknięciu notatki jako nieużywany.
+        viewModelScope.launch(failureHandler("wklejanie zdjęć")) {
+            val images = placed.images.mapIndexedNotNull { index, image ->
+                val data = clip.imageData[image.asset]
+                    ?: clip.imagesFrom?.let { from -> runCatching { repo.readAttachment(from, image.asset) }.getOrNull() }
+                    ?: return@mapIndexedNotNull null
+                val name = runCatching {
+                    repo.writeAttachment(
+                        notePath = path,
+                        name = PastedImage.name(image.asset, index),
+                        data = data,
+                        mime = PastedImage.mime(image.asset),
+                    )
+                }.getOrNull() ?: return@mapIndexedNotNull null
+                image.copy(asset = name)
+            }
+            if (images.size < placed.images.size) setError(words.photoSaveFailed)
+            place(page, placed.copy(images = images))
+        }
+    }
+
+    /** Kładzie wklejone na stronie jednym krokiem cofania i zaznacza je. */
+    private fun place(page: Int, placed: Clip) {
+        val sheet = document.value?.page(page) ?: return
+        val change = SelectionChanges.arrival(page, sheet, placed) ?: return
+        perform(change)
         _selectedShape.value = null
+        _editedBox.value = null
+        _editedImage.value = null
         _tool.value = EditorTool.LASSO
-        _selected.value = placed
+        _selected.value = placed.strokes
+        _selectedObjects.value = HashSet<String>().apply {
+            placed.images.mapTo(this) { it.id }
+            placed.texts.mapTo(this) { it.id }
+            placed.shapes.mapTo(this) { it.id }
+        }
         _selectionPage.value = page
-        growIfNeeded(page)
+        growIfNeeded(page, reaching = StrokePlacement.outline(placed)?.bottom)
     }
 
     fun clearClipboard() {
@@ -493,18 +563,28 @@ class HandwritingViewModel(
     }
 
     private fun refreshSelection() {
-        if (_selected.value.isEmpty()) return
-        val ids = _selected.value.map { it.id }.toSet()
+        val strokeIds = _selected.value.mapTo(HashSet()) { it.id }
+        val objects = _selectedObjects.value
+        if (strokeIds.isEmpty() && objects.isEmpty()) return
         val pages = document.value?.handwriting?.pages.orEmpty()
-        // Kreska mogła przy cofaniu wrócić na inną stronę niż ta zapamiętana.
-        val page = pages.indexOfFirst { sheet -> sheet.strokes.any { it.id in ids } }
-        val found = pages.getOrNull(page)?.strokes?.filter { it.id in ids }.orEmpty()
-        if (found.isEmpty()) {
-            deselectStrokes()
-        } else {
-            _selected.value = found
-            _selectionPage.value = page
+        fun NotePage.objectIds(): Set<String> = HashSet<String>().apply {
+            images.mapTo(this) { it.id }
+            texts.mapTo(this) { it.id }
+            shapes.mapTo(this) { it.id }
         }
+        // Zaznaczenie mogło przy cofaniu wrócić na inną stronę niż ta zapamiętana.
+        val page = pages.indexOfFirst { sheet ->
+            sheet.strokes.any { it.id in strokeIds } || sheet.objectIds().any { it in objects }
+        }
+        val sheet = pages.getOrNull(page)
+        if (sheet == null) {
+            deselectLasso()
+            return
+        }
+        val onPage = sheet.objectIds()
+        _selected.value = sheet.strokes.filter { it.id in strokeIds }
+        _selectedObjects.value = objects.filterTo(HashSet()) { it in onPage }
+        _selectionPage.value = page
     }
 
     // Kształty
