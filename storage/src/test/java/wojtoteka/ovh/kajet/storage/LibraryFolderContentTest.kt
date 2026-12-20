@@ -115,9 +115,12 @@ class LibraryFolderContentTest {
         runBlocking { repository.createNote("", "Zostaje", NoteKind.TEXT) }
         File(root, gone.path).deleteRecursively()
 
-        val shown = contents(2)
+        // Trzecia lista wychodzi PO sprzątnięciu spisu. Nasłuch ucięty na drugiej
+        // ścigał się z tym sprzątaniem i test raz przechodził, raz nie.
+        val shown = contents(3)
 
         assertThat(shown[1].items.map { it.name }).containsExactly("Zostaje")
+        assertThat(shown[2].items.map { it.name }).containsExactly("Zostaje")
         val indexed = runBlocking { repository.allNoteIds() }.map { it.first }
         assertThat(indexed).containsExactly("Zostaje.note")
         assertThat(File(root, "Zostaje.note/content.json").isFile).isTrue()
