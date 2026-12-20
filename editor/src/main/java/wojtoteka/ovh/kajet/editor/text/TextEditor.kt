@@ -78,7 +78,6 @@ import wojtoteka.ovh.kajet.core.model.RichTextCodec
 import wojtoteka.ovh.kajet.core.model.SpanType
 import wojtoteka.ovh.kajet.core.model.TextContent
 import wojtoteka.ovh.kajet.core.text.LocalStrings
-import wojtoteka.ovh.kajet.core.text.Strings
 import wojtoteka.ovh.kajet.core.text.charTally
 import wojtoteka.ovh.kajet.core.text.wordTally
 import wojtoteka.ovh.kajet.editor.SaveState
@@ -566,6 +565,13 @@ fun TextEditor(
         return applied
     }
 
+    /** Blok z kursorem i miejsce w jego zapisie - tam staje wstawiany blok. */
+    fun placeInBlocks(): Pair<String?, Int> {
+        val key = focusedKey?.let { Blocks.cellOf(it)?.first ?: it }
+        val inText = key != null && blocks.firstOrNull { it.key == key } is Block.Text
+        return key to if (inText) focusedField.selection.start else 0
+    }
+
     /**
      * Blok kodu albo wzoru w miejscu kursora. W widoku blokowym to osobny
      * blok bez widocznych płotów; w surowym Markdownie - płoty wprost.
@@ -575,13 +581,21 @@ fun TextEditor(
             format { TextFormat.insert(it, "\n$fence\n\n$fence\n", fence.length + 2) }
             return
         }
-        val key = focusedKey?.let { Blocks.cellOf(it)?.first ?: it }
-        val cursor = if (key != null && blocks.firstOrNull { it.key == key } is Block.Text) {
-            focusedField.selection.start
-        } else {
-            0
-        }
+        val (key, cursor) = placeInBlocks()
         applySplit(Blocks.insertCode(blocks, key, cursor, fence))
+    }
+
+    /** Pusta tabelka w miejscu kursora, od razu jako tabelka. */
+    fun insertTable() {
+        if (!blockMode) {
+            format { TextFormat.insert(it, Blocks.emptyTable(words.tableColumn), 0) }
+            return
+        }
+        val (key, cursor) = placeInBlocks()
+        val split = Blocks.insertTable(blocks, key, cursor, words.tableColumn)
+        applySplit(split)
+        // Kursor od razu w pierwszym nagłówku.
+        keyToFocus = Blocks.cellKey(split.focusKey, 0, 0)
     }
 
     /** Ułożenie akapitu, w którym stoi kursor - to ono świeci na pasku. */
@@ -744,6 +758,7 @@ fun TextEditor(
                 onParagraph = { kind -> toggleParagraphs(kind) },
                 onInsert = { fragment, stepBack -> format { TextFormat.insert(it, fragment, stepBack) } },
                 onInsertCode = { fence -> insertCode(fence) },
+                onInsertTable = { insertTable() },
                 // Okno koloru to osobne okno - pole traci skupienie i zaznaczenie
                 // zwija się, zanim człowiek wybierze barwę. Dlatego pasek bierze
                 // zrzut pola PRZED otwarciem okna i to jemu nadaje kolor.
@@ -778,8 +793,9 @@ fun TextEditor(
                         isDrawing = { name -> appearance.drawings.any { it.asset == name } },
                         onEditDrawing = model::editDrawing,
                         onBlocksChange = { next ->
+                            val typing = Blocks.isTyping(blocks, next)
                             blocks = next
-                            model.setContent(Blocks.join(next), typing = true)
+                            model.setContent(Blocks.join(next), typing = typing)
                         },
                         onTapBelow = { focusPageBottom() },
                         selectedPhoto = selectedPhoto,
@@ -941,6 +957,7 @@ private fun FormatBar(
     onInsert: (fragment: String, stepBack: Int) -> Unit,
     /** Blok kodu (```) albo wzoru ($$) jako osobny blok notatki. */
     onInsertCode: (fence: String) -> Unit,
+    onInsertTable: () -> Unit,
     /** Pole z zaznaczeniem w chwili naciśnięcia - zrzut na czas okna koloru. */
     currentField: () -> TextFieldValue,
     /** Nadaje kolor zaznaczeniu ze zrzutu (zaznaczenie w polu już nie żyje). */
@@ -1225,6 +1242,12 @@ private fun FormatBar(
                 onClick = { onInsertCode(Block.CODE_FENCE) },
                 iconSize = 18.dp,
             )
+            IconAction(
+                icon = KajetIcons.TableGrid,
+                description = words.table,
+                onClick = onInsertTable,
+                iconSize = 18.dp,
+            )
             FormatGlyph("Σ", words.formula, { onInsertCode(Block.FORMULA_FENCE) })
             IconAction(
                 icon = KajetIcons.DividerLine,
@@ -1287,10 +1310,6 @@ private fun FormatBar(
         )
     }
 }
-
-/** Pusta tabelka do wstawienia. Nagłówki idą w wybranym języku. */
-private fun tableTemplate(words: Strings): String =
-    "\n| ${words.tableColumn} | ${words.tableColumn} |\n| --- | --- |\n|  |  |\n"
 
 @Composable
 private fun Divider() {

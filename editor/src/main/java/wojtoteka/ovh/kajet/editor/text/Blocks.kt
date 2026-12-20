@@ -332,8 +332,19 @@ object Blocks {
      * blok idzie na koniec notatki. Pod blokiem zawsze zostaje miejsce na
      * dalsze pisanie.
      */
-    fun insertCode(blocks: List<Block>, key: String?, cursor: Int, fence: String): Split {
-        val code = Block.Code(key = freshKey(blocks), open = fence, content = "")
+    fun insertCode(blocks: List<Block>, key: String?, cursor: Int, fence: String): Split =
+        insertBlock(blocks, key, cursor, Block.Code(key = freshKey(blocks), open = fence, content = ""))
+
+    /** Pusta tabelka w miejscu kursora: nagłówki i jeden wiersz. Zasady jak w [insertCode]. */
+    fun insertTable(blocks: List<Block>, key: String?, cursor: Int, heading: String): Split {
+        val table = Block.Table(
+            key = freshKey(blocks),
+            rows = listOf(listOf(heading, heading), listOf("", "")),
+        )
+        return insertBlock(blocks, key, cursor, table)
+    }
+
+    private fun insertBlock(blocks: List<Block>, key: String?, cursor: Int, code: Block): Split {
         val position = blocks.indexOfFirst { it.key == key }
         val result = blocks.toMutableList()
 
@@ -456,9 +467,30 @@ object Blocks {
             }
         }
 
-    /** Pusta tabelka do wstawienia: nagłówek i jeden wiersz. */
+    /** Pusta tabelka do wstawienia w surowy zapis: nagłówek i jeden wiersz. */
     fun emptyTable(heading: String): String =
         "\n| $heading | $heading |\n| --- | --- |\n|  |  |\n"
+
+    /**
+     * Czy z [before] na [after] zmienił się tylko napis w jednym miejscu -
+     * czyli ktoś pisze. Odhaczenie zadania, kosz, nowy wiersz tabelki albo
+     * przesunięte zdjęcie to już przebudowa i osobny krok cofania.
+     */
+    fun isTyping(before: List<Block>, after: List<Block>): Boolean {
+        if (before.size != after.size) return false
+        val changed = before.zip(after).filter { (old, new) -> old != new }
+        val (old, new) = changed.singleOrNull() ?: return changed.isEmpty()
+        return when {
+            old.key != new.key -> false
+            old is Block.Text && new is Block.Text -> true
+            old is Block.Task && new is Block.Task -> old.done == new.done
+            old is Block.Code && new is Block.Code -> true
+            old is Block.Table && new is Block.Table ->
+                old.rows.size == new.rows.size && old.columns == new.columns
+            old is Block.Image && new is Block.Image -> old.alt != new.alt
+            else -> false
+        }
+    }
 
     fun toggleTask(blocks: List<Block>, key: String): List<Block> =
         blocks.map { block ->

@@ -20,6 +20,7 @@ Do pliku idzie kreska bez punktów, które niczego w niej nie zmieniają: zostaj
 odbiega od linii między sąsiadami o więcej niż pół `epsilon` pędzla (`Strokes.thinned`).
 Odwrócony rysik i przycisk na boku rysika ścierają, cokolwiek jest wybrane na pasku, a z podpiętej
 klawiatury działają Ctrl+Z / Ctrl+Y, Ctrl+C / X / V i Delete na zaznaczeniu.
+Pole tekstowe na kartce rośnie razem z tekstem, a notatka otwiera się tam, gdzie się ją zostawiło.
 Zaznaczenie lassem działa jak wycinek w Paincie: chwyta się je palcem albo rysikiem i przeciąga,
 także na sąsiednią stronę, a pasek na dole ma Wytnij, Kopiuj, Wklej i Usuń. Schowek jest jeden
 na całą aplikację (`StrokeClipboard`), więc kreski z jednej notatki wklejają się w drugiej i w rysunku
@@ -36,7 +37,8 @@ pod kursorem, a za tekstem czekają na pisanie; nagłówek kawałka zdania to
 Punkt, numer, zadanie i cytat dostają wszystkie zaznaczone akapity, numeracja liczy się
 sama, jest Cofnij/Ponów oraz Ctrl+B/I/U/Z/Y z klawiatury.
 Ułożenie (lewo, środek, prawo) ma każdy akapit osobno: `<p style="text-align:center">…</p>`
-wokół wiersza, ten sam zapis po stronie serwera. Blok kodu i wzór to osobne pola z czcionką
+wokół wiersza, ten sam zapis po stronie serwera. Tabelkę wstawia się przyciskiem na pasku, z kursorem od razu
+w nagłówku. Blok kodu i wzór to osobne pola z czcionką
 maszynową, bez widocznych płotów. Pod spodem nadal Markdown z tabelami, listami, obrazkami
 ze skalowaniem szerokości (`![alt|60%]`) i rozmiarem czcionki. Rozmiar `0` znaczy „domyślny z motywu", więc notatka
 nie zamarza na wartości sprzed zmiany motywu. Zdjęcia i rysunki stojące w jednym wierszu
@@ -52,7 +54,7 @@ węzły lekko podbarwione swoją barwą - tak samo jak na stronie. Podpis rysiki
 usunięcie stoją na górze panelu węzła, wielkość pisma ma A−, liczbę do wpisania i A+, a węzeł
 sam rośnie, gdy hasło przestaje się mieścić. Nowy węzeł staje na środku ekranu, plus przy
 wybranym węźle dodaje gałąź, a przeciągnięty prowadzi linię; szczypanie skaluje wokół palców
-(rachunki widoku: `MindMapView`). Z klawiatury: Tab (gałąź), Enter (pisanie),
+(rachunki widoku: `MindMapView`). Miejsce i przybliżenie pamięta urządzenie (`ViewMemory`), nie notatka. Z klawiatury: Tab (gałąź), Enter (pisanie),
 Delete, Ctrl+Z / Ctrl+Y, Esc.
 
 **Notatki z kodem.** Edytor z podświetlaniem składni i podpowiedziami, konsola HTML z podglądem
@@ -82,6 +84,8 @@ nie idzie nic poza krótkim „ping". Praca bez sieci scala się po powrocie z c
 zmianami (`core/live/LiveMerge.kt` - te same zasady i te same przypadki testowe co na
 serwerze): tekst do poziomu słów, przy prawdziwym konflikcie obie wersje jedna pod drugą,
 kreski zawsze się sumują, ten sam węzeł mapy - wygrywa późniejsza zmiana.
+„Cofnij" odwraca tylko własną zmianę (`Patch`, `TextPatch`): tego, co w międzyczasie dopisał ktoś
+inny albo KajetAI, nie rusza.
 
 **Udostępnione.** Odnośnik `https://kajet.wojtoteka.ovh/n/...` otwiera notatkę albo folder
 od razu w aplikacji (App Links). Zwykły link działa na czas oglądania i niczego nie zostawia

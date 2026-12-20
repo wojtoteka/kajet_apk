@@ -99,6 +99,7 @@ import wojtoteka.ovh.kajet.core.text.percentOf
 import wojtoteka.ovh.kajet.core.text.photoOfMany
 import wojtoteka.ovh.kajet.core.text.photoNotFound
 import wojtoteka.ovh.kajet.core.text.TabStops
+import wojtoteka.ovh.kajet.editor.undoKeys
 
 /** Zapas pod kursorem, który ma być widać przy pisaniu - mniej więcej linia. */
 private val CURSOR_MARGIN = 56.dp
@@ -281,6 +282,7 @@ fun BlockEditor(
                         // wstawiane rzeczy mają trafić za ten blok.
                         onBlockFocused(block.key) { }
                     },
+                    onShortcut = onShortcut,
                     onDelete = {
                         val left = Blocks.remove(blocks, block.key)
                         onBlocksChange(left)
@@ -303,12 +305,15 @@ fun BlockEditor(
                         onBlocksChange(Blocks.removeColumn(blocks, block.key, column))
                     },
                     onDelete = { onBlocksChange(Blocks.remove(blocks, block.key)) },
+                    keyToFocus = keyToFocus,
+                    onFocusTaken = onFocusTaken,
                     onCellFocused = { key, set ->
                         onSelectPhoto(null)
                         onBlockFocused(key, set)
                     },
                     onSelection = onSelection,
                     onTyped = onTyped,
+                    onShortcut = onShortcut,
                 )
 
                 is Block.Image -> ImageRowBlock(
@@ -601,6 +606,8 @@ private fun CodeBlock(
     onContent: (String) -> Unit,
     onFocused: () -> Unit,
     onDelete: () -> Unit,
+    /** W kodzie działa samo cofanie - pogrubiać nie ma czego. */
+    onShortcut: (Shortcut) -> Boolean,
 ) {
     val words = LocalStrings.current
     val colors = Kajet.colors
@@ -667,6 +674,10 @@ private fun CodeBlock(
                     .fillMaxWidth()
                     .heightIn(min = 40.dp)
                     .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp)
+                    .undoKeys(
+                        onUndo = { onShortcut(Shortcut.UNDO) },
+                        onRedo = { onShortcut(Shortcut.REDO) },
+                    )
                     .focusRequester(focus)
                     .onFocusChanged { if (it.isFocused) onFocused() },
             )
@@ -696,8 +707,8 @@ private fun CodeBlock(
  * ani serwer, ani eksport nic o tej zmianie nie muszą wiedzieć. Zmienia się
  * tylko to, co widać: siatka z komórkami do pisania.
  *
- * Pasek formatowania działa na akapity, nie na komórki - pogrubienie
- * w komórce wpisuje się na razie znacznikami, tak jak w surowym Markdownie.
+ * Pasek formatowania i skróty działają w komórce tak samo jak w akapicie;
+ * list, cytatów i ułożenia komórka nie ma.
  */
 @Composable
 private fun TableBlock(
@@ -710,10 +721,14 @@ private fun TableBlock(
     onRemoveRow: (Int) -> Unit,
     onRemoveColumn: (Int) -> Unit,
     onDelete: () -> Unit,
+    /** Komórka, w której ma stanąć kursor - na przykład w świeżej tabelce. */
+    keyToFocus: String?,
+    onFocusTaken: () -> Unit,
     /** Komórka z kursorem - pasek formatowania działa wtedy na niej. */
     onCellFocused: (key: String, setField: (TextFieldValue) -> Unit) -> Unit,
     onSelection: (TextFieldValue) -> Unit,
     onTyped: (previous: TextFieldValue, typed: TextFieldValue) -> TextFieldValue?,
+    onShortcut: (Shortcut) -> Boolean,
 ) {
     val words = LocalStrings.current
     val colors = Kajet.colors
@@ -771,9 +786,12 @@ private fun TableBlock(
                                 chosenRow = row
                                 chosenColumn = column
                             },
+                            focused = keyToFocus == Blocks.cellKey(block.key, row, column),
+                            onFocusTaken = onFocusTaken,
                             onCellFocused = onCellFocused,
                             onSelection = onSelection,
                             onTyped = onTyped,
+                            onShortcut = onShortcut,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -834,11 +852,15 @@ private fun TableCell(
     inlineStyle: InlineStyle,
     onText: (String) -> Unit,
     onFocused: () -> Unit,
+    focused: Boolean,
+    onFocusTaken: () -> Unit,
     onCellFocused: (key: String, setField: (TextFieldValue) -> Unit) -> Unit,
     onSelection: (TextFieldValue) -> Unit,
     onTyped: (previous: TextFieldValue, typed: TextFieldValue) -> TextFieldValue?,
+    onShortcut: (Shortcut) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val focus = remember { FocusRequester() }
     var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     if (field.text != text) {
         field = field.copy(
@@ -867,6 +889,8 @@ private fun TableCell(
         modifier = modifier
             .heightIn(min = 44.dp)
             .padding(horizontal = 10.dp, vertical = 12.dp)
+            .shortcuts(onShortcut)
+            .focusRequester(focus)
             .onFocusChanged { state ->
                 if (state.isFocused) {
                     onFocused()
@@ -875,6 +899,15 @@ private fun TableCell(
                 }
             },
     )
+
+    if (focused) {
+        LaunchedEffect(key) {
+            // Świeża tabelka: „Kolumna" zaznaczona, więc pisanie ją zastępuje.
+            field = field.copy(selection = TextRange(0, field.text.length))
+            runCatching { focus.requestFocus() }
+            onFocusTaken()
+        }
+    }
 }
 
 /**

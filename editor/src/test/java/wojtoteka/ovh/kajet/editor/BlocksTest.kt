@@ -682,4 +682,34 @@ class TextMarkersTest {
         assertThat(TextMarkers.colorFromHex("#nie-kolor")).isNull()
         assertThat(TextMarkers.colorFromHex("")).isNull()
     }
+
+    @Test
+    fun `tabelka z paska staje w miejscu kursora i przechodzi przez zapis`() {
+        val blocks = Blocks.split("Wstęp\n\nKoniec")
+        val split = Blocks.insertTable(blocks, blocks.first().key, cursor = 5, heading = "Kolumna")
+
+        val table = split.blocks.single { it.key == split.focusKey } as Block.Table
+        assertThat(table.rows).containsExactly(listOf("Kolumna", "Kolumna"), listOf("", "")).inOrder()
+        val again = Blocks.split(Blocks.join(split.blocks))
+        assertThat(again.filterIsInstance<Block.Table>().single().rows).isEqualTo(table.rows)
+        assertThat((again.first() as Block.Text).content).contains("Wstęp")
+        assertThat((again.last() as Block.Text).content).contains("Koniec")
+    }
+
+    @Test
+    fun `pisanie to zmiana jednego napisu, reszta to osobny krok`() {
+        val blocks = Blocks.split("Tekst\n- [ ] zadanie\n| a | b |\n| --- | --- |\n| 1 | 2 |")
+        val text = blocks.first { it is Block.Text }
+        val task = blocks.first { it is Block.Task }
+        val table = blocks.first { it is Block.Table }
+
+        assertThat(Blocks.isTyping(blocks, Blocks.setText(blocks, text.key, "Tekst!"))).isTrue()
+        assertThat(Blocks.isTyping(blocks, Blocks.setText(blocks, task.key, "zadanie 2"))).isTrue()
+        assertThat(Blocks.isTyping(blocks, Blocks.setCell(blocks, table.key, 1, 0, "10"))).isTrue()
+
+        assertThat(Blocks.isTyping(blocks, Blocks.toggleTask(blocks, task.key))).isFalse()
+        assertThat(Blocks.isTyping(blocks, Blocks.remove(blocks, table.key))).isFalse()
+        assertThat(Blocks.isTyping(blocks, Blocks.addRow(blocks, table.key, 1))).isFalse()
+        assertThat(Blocks.isTyping(blocks, Blocks.addColumn(blocks, table.key, 1))).isFalse()
+    }
 }
