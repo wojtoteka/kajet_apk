@@ -21,24 +21,31 @@ object MindMapView {
     const val MIN_ZOOM = 0.25f
     const val MAX_ZOOM = 4f
 
+    /*
+      [natural] to przybliżenie, które człowiek widzi jako 100%: jednostka mapy
+      wielkości dp, czyli tyle, ile ma piksel na stronie. Dotąd 100% znaczyło
+      jeden piksel ekranu - na tablecie węzeł miał wtedy kilkanaście milimetrów
+      i każdą nową mapę trzeba było od razu powiększać.
+    */
+
     /**
      * Przybliżenie do [target], przy którym punkt mapy leżący pod [centre]
      * (w pikselach planszy) zostaje dokładnie tam, gdzie był.
      */
-    fun zoomed(view: BoardView, target: Float, centre: Offset): BoardView =
-        moved(view, target, from = centre, to = centre)
+    fun zoomed(view: BoardView, target: Float, centre: Offset, natural: Float = 1f): BoardView =
+        moved(view, target, from = centre, to = centre, natural = natural)
 
     /**
      * Gest dwoma palcami: [centre] to środek między palcami sprzed ruchu,
      * [pan] - o ile ten środek się przesunął, [scale] - ile razy palce się
      * rozeszły. To, co było pod palcami, zostaje pod palcami.
      */
-    fun pinched(view: BoardView, centre: Offset, pan: Offset, scale: Float): BoardView =
-        moved(view, view.zoom * scale, from = centre, to = centre + pan)
+    fun pinched(view: BoardView, centre: Offset, pan: Offset, scale: Float, natural: Float = 1f): BoardView =
+        moved(view, view.zoom * scale, from = centre, to = centre + pan, natural = natural)
 
     /** Punkt mapy spod [from] ląduje pod [to], przy nowym przybliżeniu. */
-    private fun moved(view: BoardView, target: Float, from: Offset, to: Offset): BoardView {
-        val next = target.coerceIn(MIN_ZOOM, MAX_ZOOM)
+    private fun moved(view: BoardView, target: Float, from: Offset, to: Offset, natural: Float): BoardView {
+        val next = target.coerceIn(MIN_ZOOM * natural, MAX_ZOOM * natural)
         return BoardView(
             x = view.x + from.x / view.zoom - to.x / next,
             y = view.y + from.y / view.zoom - to.y / next,
@@ -88,15 +95,25 @@ object MindMapView {
         return view.copy(x = node.x - left / view.zoom, y = node.y - top / view.zoom)
     }
 
-    /** Widok, w którym cała mapa mieści się w miejscu niezasłoniętym okienkiem. */
-    fun fitted(nodes: List<MindNode>, board: Size, panel: Rect?): BoardView {
-        if (nodes.isEmpty() || board.width <= 0f || board.height <= 0f) return BoardView(0f, 0f, 1f)
+    /**
+     * Widok, w którym cała mapa mieści się w miejscu niezasłoniętym okienkiem.
+     * [closest] - ile najwyżej wolno ją przybliżyć, w stosunku do [natural].
+     */
+    fun fitted(
+        nodes: List<MindNode>,
+        board: Size,
+        panel: Rect?,
+        natural: Float = 1f,
+        closest: Float = MAX_ZOOM,
+    ): BoardView {
+        if (nodes.isEmpty() || board.width <= 0f || board.height <= 0f) return BoardView(0f, 0f, natural)
         val free = freeArea(board, panel)
         val left = nodes.minOf { it.x } - FIT_PAD
         val top = nodes.minOf { it.y } - FIT_PAD
         val width = nodes.maxOf { it.x + it.width } + FIT_PAD - left
         val height = nodes.maxOf { it.y + it.height } + FIT_PAD - top
-        val zoom = minOf(free.width / width, free.height / height).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val zoom = minOf(free.width / width, free.height / height)
+            .coerceIn(MIN_ZOOM * natural, closest * natural)
         return BoardView(
             x = left + width / 2f - free.center.x / zoom,
             y = top + height / 2f - free.center.y / zoom,

@@ -237,6 +237,27 @@ class MindMapViewModel(
         return kotlin.math.hypot(line.x - centreX, line.y - centreY) > CONNECT_THRESHOLD
     }
 
+    /*
+      Po cofnięciu dodania węzła już nie ma, a zaznaczenie i pisanie dalej na
+      niego wskazywały: klawiatura zostawała bez pola, a skróty nie działały.
+    */
+    override fun undo() {
+        super.undo()
+        forgetMissing()
+    }
+
+    override fun redo() {
+        super.redo()
+        forgetMissing()
+    }
+
+    private fun forgetMissing() {
+        val ids = map.nodes.mapTo(HashSet()) { it.id }
+        if (_edited.value !in ids) _edited.value = null
+        if (_selected.value !in ids) _selected.value = null
+        if (map.edges.none { it.id == _selectedEdge.value }) _selectedEdge.value = null
+    }
+
     fun openInkLabel(id: String) {
         _inkLabel.value = id
     }
@@ -329,33 +350,33 @@ class MindMapViewModel(
         return twinId
     }
 
+    /**
+     * Hasło węzła. Pisanie bez dłuższej przerwy to jeden krok cofania, jak
+     * w notatce tekstowej. Wcześniej nie było go w historii wcale: skasowanego
+     * hasła nie dało się odzyskać, a cofnięcie czegokolwiek innego zabierało
+     * też wszystko, co dopisano po drodze.
+     */
     fun setText(id: String, text: String) {
         // Edytor WWW ucina przy 500 znakach - tu tak samo, żeby pliki się zgadzały.
         val capped = text.take(500)
-        changeWithoutHistory { old ->
-            val updated = old.copy(
-                nodes = old.nodes.map { node ->
-                    if (node.id != id) return@map node
-                    /*
-                     * Węzeł przycina to, co się w nim nie zmieściło - dłuższe
-                     * hasło znikało bez śladu, że cokolwiek tam jeszcze jest.
-                     * Dlatego po zmianie napisu pudełko ROŚNIE do rozmiaru,
-                     * w którym całość się mieści. Nigdy nie maleje: od
-                     * zmniejszania jest uchwyt w rogu.
-                     */
-                    val withText = node.copy(text = capped)
-                    val (width, height) = MindMapSizes.grown(withText)
-                    withText.copy(width = width, height = height)
-                },
-            )
-            // Węzeł, który urósł, odsuwa sąsiadów, na których najechał -
-            // zamiast zasłaniać im hasła.
-            val before = old.nodes.firstOrNull { it.id == id }
-            val after = updated.nodes.firstOrNull { it.id == id }
-            val grew = before != null && after != null &&
-                (after.width > before.width || after.height > before.height)
-            if (grew) MindMapLayout.makeRoom(updated, listOf(id)) else updated
-        }
+        val old = map
+        val before = old.nodes.firstOrNull { it.id == id } ?: return
+        if (before.text == capped) return
+        /*
+         * Węzeł przycina to, co się w nim nie zmieściło - dłuższe hasło
+         * znikało bez śladu, że cokolwiek tam jeszcze jest. Dlatego po zmianie
+         * napisu pudełko ROŚNIE do rozmiaru, w którym całość się mieści. Nigdy
+         * nie maleje: od zmniejszania jest uchwyt w rogu.
+         */
+        val withText = before.copy(text = capped)
+        val (width, height) = MindMapSizes.grown(withText)
+        val after = withText.copy(width = width, height = height)
+        val updated = old.copy(nodes = old.nodes.map { if (it.id == id) after else it })
+        // Węzeł, który urósł, odsuwa sąsiadów, na których najechał -
+        // zamiast zasłaniać im hasła.
+        val grew = after.width > before.width || after.height > before.height
+        val next = if (grew) MindMapLayout.makeRoom(updated, listOf(id)) else updated
+        perform(MapChange(old, next, typedIn = id), mergeable = true)
     }
 
     fun setShape(id: String, shape: NodeShape) {
@@ -506,12 +527,6 @@ class MindMapViewModel(
         if (_selectedEdge.value == edgeId) _selectedEdge.value = null
     }
 
-    // Widok
-
-    fun rememberView(x: Float, y: Float, zoom: Float) {
-        changeWithoutHistory { it.copy(viewX = x, viewY = y, zoom = zoom) }
-    }
-
     /**
      * „Rozłóż gałęzie". [measure] to pomiar prawdziwego pisma z ekranu: przy
      * okazji każdy węzeł, w którym hasło się nie mieściło, ROŚNIE - tak samo
@@ -594,7 +609,8 @@ class MindMapViewModel(
             }.map { it.id }
             MindMapLayout.makeRoom(resized, grew)
         }
-        if (next != map) changeWithoutHistory { next }
+        // Dopasowanie rozmiaru należy do zmiany asystenta - cofa się z nią.
+        if (next != map) performWithLast(MapChange(map, next))
     }
 
     private fun change(next: MindMapContent) {

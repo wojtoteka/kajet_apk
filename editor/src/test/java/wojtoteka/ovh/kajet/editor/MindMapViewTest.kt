@@ -181,4 +181,21 @@ class MindMapViewTest {
         // Pusta kolumna - tam, gdzie poproszono.
         assertThat(MindMapView.vacantBelow(column, 900f, 5f, 160f, 64f)).isEqualTo(5f)
     }
+
+    @Test
+    fun `granice przyblizenia licza sie od naturalnej wielkosci`() {
+        val centre = Offset(700f, 400f)
+        val far = MindMapView.pinched(BoardView(0f, 0f, 2f), centre, Offset.Zero, scale = 100f, natural = 2.125f)
+        assertThat(far.zoom).isWithin(0.001f).of(MindMapView.MAX_ZOOM * 2.125f)
+        assertNear(far.mapPoint(centre), BoardView(0f, 0f, 2f).mapPoint(centre))
+    }
+
+    @Test
+    fun `mapa otwierana pierwszy raz nie jest przyblizona ponad sto procent`() {
+        val single = MindMapView.fitted(listOf(node("a", 50f, 50f)), board, null, natural = 2.125f, closest = 1f)
+        assertThat(single.zoom).isEqualTo(2.125f)
+        assertNear(single.onScreen(node("a", 50f, 50f)).center, Offset(1400f, 800f))
+
+        assertThat(MindMapView.fitted(emptyList(), board, null, natural = 2.125f).zoom).isEqualTo(2.125f)
+    }
 }

@@ -148,6 +148,9 @@ class SettingsStore(private val context: Context) {
         const val SAF_URI_KEY = "katalog_biblioteki"
     }
 
+    /** Gdzie ostatnio zostawiono którą notatkę - tylko na tym urządzeniu. */
+    val views = ViewMemory(context)
+
     private val safPrefs
         get() = context.getSharedPreferences(SAF_PREFS, Context.MODE_PRIVATE)
 

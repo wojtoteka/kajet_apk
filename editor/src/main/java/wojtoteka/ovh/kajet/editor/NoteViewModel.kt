@@ -23,6 +23,7 @@ import wojtoteka.ovh.kajet.storage.LiveEditor
 import wojtoteka.ovh.kajet.storage.LiveHandle
 import wojtoteka.ovh.kajet.storage.LivePerson
 import wojtoteka.ovh.kajet.storage.LiveStatus
+import wojtoteka.ovh.kajet.storage.RememberedView
 
 enum class SaveState {
     LOADING,
@@ -120,6 +121,13 @@ open class NoteViewModel(
     }
 
     val history = ChangeHistory()
+
+    /** Gdzie tę notatkę ostatnio zostawiono na tym urządzeniu; null - jeszcze nigdzie. */
+    fun rememberedView(): RememberedView? = document.value?.id?.let(settings.views::of)
+
+    fun rememberView(view: RememberedView) {
+        document.value?.id?.let { settings.views.remember(it, view) }
+    }
 
     // --- Edycja na żywo ---
     //

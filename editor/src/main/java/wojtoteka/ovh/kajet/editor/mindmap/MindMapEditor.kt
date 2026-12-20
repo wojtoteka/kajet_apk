@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -87,7 +86,6 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -146,7 +144,10 @@ import wojtoteka.ovh.kajet.core.text.mapTally
 import wojtoteka.ovh.kajet.core.text.percentOf
 import wojtoteka.ovh.kajet.core.text.thisNode
 import wojtoteka.ovh.kajet.editor.SaveIndicator
+import wojtoteka.ovh.kajet.editor.scaledFromContent
 import wojtoteka.ovh.kajet.editor.text.DrawingDialog
+import wojtoteka.ovh.kajet.editor.undoKeys
+import wojtoteka.ovh.kajet.storage.RememberedView
 import kotlin.math.roundToInt
 
 @Composable
@@ -175,28 +176,11 @@ fun MindMapEditor(
     val colors = Kajet.colors
     val map = document?.mindMap
 
-    var offsetX by remember { mutableFloatStateOf(map?.viewX ?: 0f) }
-    var offsetY by remember { mutableFloatStateOf(map?.viewY ?: 0f) }
-    var zoom by remember { mutableFloatStateOf(map?.zoom ?: 1f) }
-
-    /*
-      Zapamiętane przesunięcie i przybliżenie wracają dopiero TUTAJ.
-
-      Notatka wczytuje się z dysku po pierwszym złożeniu ekranu, więc przy
-      `remember` wyżej `map` jest jeszcze puste i zostawały zera. Mapa otwierała
-      się przez to zawsze w lewym górnym rogu i na 100%, choć `rememberView`
-      zapisuje jedno i drugie przy każdym zejściu w tło. Raz na otwarcie -
-      dalsze zmiany treści nie mają szarpać widokiem spod ręki.
-    */
-    var viewRestored by remember { mutableStateOf(false) }
-    LaunchedEffect(map != null) {
-        val loaded = map ?: return@LaunchedEffect
-        if (viewRestored) return@LaunchedEffect
-        viewRestored = true
-        offsetX = loaded.viewX
-        offsetY = loaded.viewY
-        zoom = loaded.zoom.coerceIn(MindMapView.MIN_ZOOM, MindMapView.MAX_ZOOM)
-    }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    // 100% to jednostka mapy wielkości dp, jak piksel na stronie (MindMapView).
+    val natural = LocalDensity.current.density
+    var zoom by remember { mutableFloatStateOf(natural) }
 
     // Rozmiar planszy w pikselach: potrzebny, żeby zmieścić całą mapę w oknie
     // i żeby przyciski przybliżenia trzymały środek ekranu w miejscu.
@@ -211,7 +195,34 @@ fun MindMapEditor(
 
     fun zoomTo(target: Float) {
         val centre = Offset(boardSize.width / 2f, boardSize.height / 2f)
-        show(MindMapView.zoomed(BoardView(offsetX, offsetY, zoom), target, centre))
+        show(MindMapView.zoomed(BoardView(offsetX, offsetY, zoom), target, centre, natural))
+    }
+
+    /*
+      Widok wraca tam, gdzie go na tym urządzeniu zostawiono. Mapa otwierana
+      tu pierwszy raz (albo zrobiona na stronie) pokazuje się cała, ale nie
+      bliżej niż na 100%. Raz na otwarcie i dopiero, gdy jest i treść, i
+      rozmiar planszy - dalsze zmiany nie mają szarpać widokiem spod ręki.
+    */
+    var viewRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(map != null, boardSize != IntSize.Zero) {
+        if (viewRestored || map == null || boardSize == IntSize.Zero) return@LaunchedEffect
+        viewRestored = true
+        val known = model.rememberedView()
+        show(
+            if (known != null) {
+                val limits = MindMapView.MIN_ZOOM * natural..MindMapView.MAX_ZOOM * natural
+                BoardView(known.x, known.y, known.zoom.coerceIn(limits))
+            } else {
+                MindMapView.fitted(
+                    nodes = map.nodes,
+                    board = Size(boardSize.width.toFloat(), boardSize.height.toFloat()),
+                    panel = null,
+                    natural = natural,
+                    closest = 1f,
+                )
+            },
+        )
     }
 
     fun zoomBy(factor: Float) = zoomTo(zoom * factor)
@@ -361,14 +372,23 @@ fun MindMapEditor(
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
+        fun keepView() {
+            if (viewRestored) {
+                model.rememberView(RememberedView(offsetX, offsetY, zoom, boardSize.width.toFloat()))
+            }
+        }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                model.rememberView(offsetX, offsetY, zoom)
+                keepView()
                 model.saveNow()
             }
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+        onDispose {
+            // Także przy zwykłym wyjściu do biblioteki, nie tylko z aplikacji.
+            keepView()
+            owner.lifecycle.removeObserver(observer)
+        }
     }
 
     /*
@@ -510,6 +530,7 @@ fun MindMapEditor(
                             nodes = map?.nodes.orEmpty(),
                             board = board,
                             panel = panelRect.takeIf { selectedNode != null },
+                            natural = natural,
                         ),
                     )
                 },
@@ -583,6 +604,7 @@ fun MindMapEditor(
                                         centre = centre,
                                         pan = pan,
                                         scale = scale,
+                                        natural = natural,
                                     ),
                                 )
                             }
@@ -601,7 +623,7 @@ fun MindMapEditor(
                                     val edge = model.edgeAt(
                                         x = touch.x / zoom + offsetX,
                                         y = touch.y / zoom + offsetY,
-                                        reach = EDGE_TOUCH_REACH / zoom,
+                                        reach = EDGE_TOUCH_REACH.toPx() / zoom,
                                     )
                                     if (edge != null) model.selectEdge(edge) else model.select(null)
                                 },
@@ -687,6 +709,8 @@ fun MindMapEditor(
                             onAddBranch = { model.addChild(node.id) },
                             onEdit = { model.edit(node.id) },
                             onText = { model.setText(node.id, it) },
+                            onUndo = model::undo,
+                            onRedo = model::redo,
                             onDragStart = model::startDragging,
                             onDrag = { dx, dy -> model.moveNode(node.id, dx / zoom, dy / zoom) },
                             onDragEnd = model::finishDragging,
@@ -831,14 +855,14 @@ fun MindMapEditor(
                     )
                     // Stuknięcie w procent wraca do 100% - jak na stronie.
                     Text(
-                        text = words.percentOf((zoom * 100).roundToInt()),
+                        text = words.percentOf((zoom / natural * 100).roundToInt()),
                         style = Kajet.type.label,
                         color = colors.text,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .widthIn(min = 48.dp)
                             .focusProperties { canFocus = false }
-                            .clickable(onClickLabel = words.actualSize, role = Role.Button) { zoomTo(1f) }
+                            .clickable(onClickLabel = words.actualSize, role = Role.Button) { zoomTo(natural) }
                             .padding(vertical = 10.dp),
                     )
                     IconAction(
@@ -875,6 +899,8 @@ fun MindMapEditor(
                                     .padding(start = panelMargin, bottom = panelMargin)
                             },
                             onText = { model.setText(id, it) },
+                            onUndo = model::undo,
+                            onRedo = model::redo,
                             onShape = { model.setShape(id, it) },
                             onColor = { model.setColor(id, it) },
                             onCustomColor = { model.setCustomColor(id, it) },
@@ -1023,8 +1049,8 @@ private suspend fun PointerInputScope.detectPinch(
     } while (event.changes.any { it.pressed })
 }
 
-/** Ile pikseli od linii jeszcze liczy się jako dotknięcie linii. */
-private const val EDGE_TOUCH_REACH = 22f
+/** Jak daleko od linii jeszcze liczy się jako dotknięcie linii - opuszek palca. */
+private val EDGE_TOUCH_REACH = 18.dp
 
 /** Wysokość zwiniętego okienka węzła: nagłówek ze strzałką i wyściółka. */
 private val COLLAPSED_PANEL = 70.dp
@@ -1062,6 +1088,8 @@ private fun NodeOnBoard(
     onAddBranch: () -> Unit,
     onEdit: () -> Unit,
     onText: (String) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onDragStart: () -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
@@ -1164,7 +1192,7 @@ private fun NodeOnBoard(
                   w dół i z powrotem, aż mapa migotała pod palcami. Teraz
                   wiersze łamią się tak samo przy każdym przybliżeniu.
                 */
-                .scaledFromMap(node.width, node.height, zoom)
+                .scaledFromContent(node.width, node.height, zoom)
                 /*
                   Wyściółka w jednostkach mapy, nie w dp - na każdym ekranie.
 
@@ -1213,6 +1241,7 @@ private fun NodeOnBoard(
                         cursorBrush = SolidColor(colors.accent),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .undoKeys(onUndo, onRedo)
                             .focusRequester(focus),
                     )
                 }
@@ -1353,6 +1382,8 @@ private fun NodePanel(
     onOpenChange: (Boolean) -> Unit,
     modifier: Modifier,
     onText: (String) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onShape: (NodeShape) -> Unit,
     onColor: (String) -> Unit,
     onCustomColor: (Int) -> Unit,
@@ -1438,6 +1469,7 @@ private fun NodePanel(
                 cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .undoKeys(onUndo, onRedo)
                     .heightIn(min = 40.dp, max = 120.dp)
                     .padding(vertical = 4.dp),
                 decorationBox = { field ->
@@ -1668,24 +1700,6 @@ private fun BarTextAction(
         )
     }
 }
-
-/**
- * Zawartość węzła układana w jednostkach mapy (jak przy 100%) i dopiero gotowa
- * skalowana do [zoom]. Zmiana przybliżenia nie układa jej od nowa.
- */
-private fun Modifier.scaledFromMap(width: Float, height: Float, zoom: Float): Modifier =
-    layout { measurable, _ ->
-        val placeable = measurable.measure(
-            Constraints.fixed(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
-        )
-        layout((width * zoom).roundToInt(), (height * zoom).roundToInt()) {
-            placeable.placeWithLayer(0, 0) {
-                scaleX = zoom
-                scaleY = zoom
-                transformOrigin = TransformOrigin(0f, 0f)
-            }
-        }
-    }
 
 /**
  * Pismo hasła w węźle, w jednostkach mapy. Jedno miejsce i dla rysowania,
