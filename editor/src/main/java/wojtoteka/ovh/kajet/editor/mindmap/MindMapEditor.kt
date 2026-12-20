@@ -5,6 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -48,12 +53,16 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
@@ -175,7 +184,7 @@ fun MindMapEditor(
         viewRestored = true
         offsetX = loaded.viewX
         offsetY = loaded.viewY
-        zoom = loaded.zoom.coerceIn(0.25f, 4f)
+        zoom = loaded.zoom.coerceIn(MindMapView.MIN_ZOOM, MindMapView.MAX_ZOOM)
     }
 
     // Rozmiar planszy w pikselach: potrzebny, żeby zmieścić całą mapę w oknie
@@ -183,16 +192,15 @@ fun MindMapEditor(
     var boardSize by remember { mutableStateOf(IntSize.Zero) }
     val narrow = LocalConfiguration.current.screenWidthDp < 600
 
+    fun show(view: BoardView) {
+        offsetX = view.x
+        offsetY = view.y
+        zoom = view.zoom
+    }
+
     fun zoomTo(target: Float) {
-        val next = target.coerceIn(0.25f, 4f)
-        if (next == zoom) return
-        if (boardSize.width > 0 && boardSize.height > 0) {
-            val centreX = offsetX + boardSize.width / (2f * zoom)
-            val centreY = offsetY + boardSize.height / (2f * zoom)
-            offsetX = centreX - boardSize.width / (2f * next)
-            offsetY = centreY - boardSize.height / (2f * next)
-        }
-        zoom = next
+        val centre = Offset(boardSize.width / 2f, boardSize.height / 2f)
+        show(MindMapView.zoomed(BoardView(offsetX, offsetY, zoom), target, centre))
     }
 
     fun zoomBy(factor: Float) = zoomTo(zoom * factor)
@@ -429,7 +437,7 @@ fun MindMapEditor(
                         val width = shown.maxOf { it.x + it.width } + FIT_PAD - left
                         val height = shown.maxOf { it.y + it.height } + FIT_PAD - top
                         zoom = minOf(boardSize.width / width, boardSize.height / height)
-                            .coerceIn(0.25f, 4f)
+                            .coerceIn(MindMapView.MIN_ZOOM, MindMapView.MAX_ZOOM)
                         offsetX = left - (boardSize.width / zoom - width) / 2f
                         offsetY = top - (boardSize.height / zoom - height) / 2f
                     }
@@ -481,20 +489,31 @@ fun MindMapEditor(
                 .focusable(),
         ) {
             if (map != null) {
-                // Plansza. Dwa palce przesuwają i skalują, jeden palec w pustym
-                // miejscu odznacza węzeł.
+                // Plansza. Dwa palce przesuwają i skalują - także na węźle -
+                // a jeden palec w pustym miejscu przesuwa, stuknięty odznacza.
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(colors.desk)
                         .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, scaleChange, _ ->
-                                zoom = (zoom * scaleChange).coerceIn(0.25f, 4f)
+                            detectPinch { centre, pan, scale ->
+                                show(
+                                    MindMapView.pinched(
+                                        view = BoardView(offsetX, offsetY, zoom),
+                                        centre = centre,
+                                        pan = pan,
+                                        scale = scale,
+                                    ),
+                                )
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, _, _ ->
                                 offsetX -= pan.x / zoom
                                 offsetY -= pan.y / zoom
                             }
                         }
-                        .pointerInput(zoom, offsetX, offsetY) {
+                        .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { touch ->
                                     // Dotknięcie linii łapie linię, dotknięcie pustego
@@ -863,6 +882,34 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEdge(
     )
 }
 
+/*
+  Dwa palce na planszy: przesuwanie i skalowanie.
+
+  Zdarzenia bierzemy w pierwszym przejściu (Initial), czyli PRZED węzłami.
+  Przy dużym przybliżeniu palec prawie zawsze trafia w jakiś węzeł, a węzeł
+  zabierał wtedy gest dla siebie: zamiast skalować mapę, jechał za palcem.
+  Od drugiego palca gest należy do planszy, aż do puszczenia wszystkich.
+
+  Rysik nie liczy się za palec - dłoń oparta o ekran przy przesuwaniu węzła
+  rysikiem nie ma zamieniać się w szczypanie.
+*/
+private suspend fun PointerInputScope.detectPinch(
+    onPinch: (centre: Offset, pan: Offset, scale: Float) -> Unit,
+) = awaitEachGesture {
+    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    var pinching = false
+    do {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val pressed = event.changes.filter { it.pressed }
+        if (pressed.size >= 2 && pressed.all { it.type == PointerType.Touch }) pinching = true
+        if (pinching) {
+            val centre = event.calculateCentroid(useCurrent = false)
+            if (centre.isSpecified) onPinch(centre, event.calculatePan(), event.calculateZoom())
+            event.changes.forEach { it.consume() }
+        }
+    } while (event.changes.any { it.pressed })
+}
+
 /** Ile pikseli od linii jeszcze liczy się jako dotknięcie linii. */
 private const val EDGE_TOUCH_REACH = 22f
 
@@ -968,6 +1015,9 @@ private fun NodeOnBoard(
                     detectDragGestures(
                         onDragStart = { onDragStart() },
                         onDragEnd = { onDragEnd() },
+                        // Drugi palec zabiera gest planszy w połowie ruchu -
+                        // przesunięty już węzeł i tak ma trafić do historii.
+                        onDragCancel = { onDragEnd() },
                     ) { change, drag ->
                         change.consume()
                         onDrag(drag.x, drag.y)
