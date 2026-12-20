@@ -60,6 +60,12 @@ object NoteTitles {
     private val horizontalRule = TextMarkers.horizontalRule
 
     /**
+     * Wiersz tabelki: `| Kolumna | Kolumna |` i linijka `|---|---|` pod nim.
+     * Ten sam zapis co TABLE_ROW w note-title.ts na serwerze.
+     */
+    private val tableRow = Regex("""^\|.*\|$""")
+
+    /**
      * Obcięcie na ostatniej spacji przed granicą, a nie w połowie słowa.
      * „Pomaganie drugiemu człowiekowi to jedna z najważn..." czyta się jak
      * usterka; ucięte na spacji czyta się jak tytuł.
@@ -119,6 +125,12 @@ object NoteTitles {
             // Linia pozioma to nie treść.
             if (horizontalRule.matches(line)) continue
 
+            // Tabelka też nie. Wstawiona z paska ma w nagłówku samo „Kolumna"
+            // i autozapis robił z niej tytuł „| Kolumna | Kolumna |" w chwili
+            // wstawienia - a podpowiedź pada tylko raz, więc tak zostawało.
+            // Tytułem zostaje pierwsze zdanie spoza tabelki.
+            if (tableRow.matches(line)) continue
+
             val cleaned = withoutMarkers(line.replace(leadingSyntax, ""))
             if (cleaned.isEmpty()) continue
 
@@ -156,6 +168,15 @@ object NoteTitles {
             trimmed == PolishStrings.untitled ||
             trimmed == PolishStrings.unnamed ||
             trimmed == EnglishStrings.untitled ||
-            trimmed == EnglishStrings.unnamed
+            trimmed == EnglishStrings.unnamed ||
+            isTableRow(trimmed)
     }
+
+    /**
+     * Tytuł, który jest wierszem tabelki - pamiątka po starej podpowiedzi
+     * z notatki zaczętej tabelką. Nikt tak notatki nie nazywa, więc taki
+     * tytuł liczy się jak podstawiony: przy najbliższym zapisie podpowiedź
+     * bierze go od nowa, z pominięciem tabelki.
+     */
+    fun isTableRow(title: String): Boolean = tableRow.matches(title.trim())
 }
