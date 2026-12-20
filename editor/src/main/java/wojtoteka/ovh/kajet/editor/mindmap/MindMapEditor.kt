@@ -43,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -209,14 +210,30 @@ fun MindMapEditor(
 
     fun zoomBy(factor: Float) = zoomTo(zoom * factor)
 
+    val density = LocalDensity.current
+
+    // Ile góry planszy zajmuje pasek z tytułem, razem z odstępami wokół niego.
+    var titleSpace by remember { mutableIntStateOf(0) }
+
     /*
       Wysokość panelu węzła. Liczona TUTAJ, a nie w samym panelu, bo plansza
       musi wiedzieć, ile miejsca u dołu jest zajęte.
+
+      Panel kończy się pod paskiem z tytułem. Otwarta klawiatura zabiera
+      planszy ponad połowę wysokości, a panel o stałych 460 dp rósł wtedy
+      w górę aż pod tytuł, który zasłaniał mu nagłówek ze strzałką.
     */
-    val panelHeight = if (narrow) {
+    val panelMargin = if (narrow) 0.dp else 16.dp
+    val panelLimit = if (narrow) {
         (LocalConfiguration.current.screenHeightDp * 0.45f).dp
     } else {
         460.dp
+    }
+    val panelHeight = if (boardSize.height == 0) {
+        panelLimit
+    } else {
+        val underTitle = with(density) { (boardSize.height - titleSpace).toDp() } - panelMargin
+        panelLimit.coerceAtMost(underTitle).coerceAtLeast(COLLAPSED_PANEL)
     }
 
     /*
@@ -230,7 +247,12 @@ fun MindMapEditor(
     var panelOpen by rememberSaveable { mutableStateOf(true) }
     val panelSpace = if (panelOpen) panelHeight else COLLAPSED_PANEL
 
-    val density = LocalDensity.current
+    /*
+      Plansza za wąska na dwa napisy obok siebie: telefon, ale też mały tablet
+      w pionie albo okno obok drugiej aplikacji. Liczy się sama plansza, a nie
+      ekran - pasek narzędzi już jej swoje zabrał.
+    */
+    val tightBoard = with(density) { boardSize.width.toDp() } < 720.dp
 
     /*
       Prawdziwy pomiar hasła w węźle - tym samym pismem, którym węzeł je
@@ -655,7 +677,8 @@ fun MindMapEditor(
                         color = colors.onAccent,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 12.dp)
+                            // Pod paskiem z tytułem, nie na nim.
+                            .padding(top = with(density) { titleSpace.toDp() })
                             .background(colors.accent, RoundedCornerShape(Kajet.dimens.corner))
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     )
@@ -672,14 +695,31 @@ fun MindMapEditor(
                         Row(
                             Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(16.dp)
+                                // Na wąskiej planszy nad przyciskami
+                                // przybliżenia, bo obok nich się nie mieści.
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 16.dp,
+                                    bottom = if (tightBoard) 64.dp else 16.dp,
+                                )
+                                .widthIn(max = 420.dp)
                                 .background(colors.sheet, RoundedCornerShape(Kajet.dimens.corner))
                                 .border(1.dp, colors.line, RoundedCornerShape(Kajet.dimens.corner))
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(names, style = Kajet.type.label, color = colors.text)
+                            // Hasło miewa 500 znaków - bez skrócenia wypychało
+                            // „Rozłącz" poza ekran.
+                            Text(
+                                text = names,
+                                style = Kajet.type.label,
+                                color = colors.text,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
                             BarTextAction(words.disconnect) { model.disconnect(edgeId) }
                             IconAction(KajetIcons.Close, words.keepConnection, { model.selectEdge(null) })
                         }
@@ -689,11 +729,10 @@ fun MindMapEditor(
                 /*
                   Dyskretny rachunek mapy w rogu planszy.
 
-                  Na telefonie go nie ma: plansza ma tam nieco ponad 300 dp
-                  szerokości, a sam pasek z tytułem sięga prawie do końca, więc
-                  rachunek lądował na nim.
+                  Na wąskiej planszy go nie ma: pasek z tytułem sięga tam prawie
+                  do końca, więc rachunek lądował na nim.
                 */
-                if (!narrow) {
+                if (!tightBoard) {
                     Text(
                         text = words.mapTally(map.nodes.size, map.edges.size),
                         style = Kajet.type.meta,
@@ -764,7 +803,9 @@ fun MindMapEditor(
                             modifier = if (narrow) {
                                 Modifier.align(Alignment.BottomCenter)
                             } else {
-                                Modifier.align(Alignment.BottomStart).padding(16.dp)
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = panelMargin, bottom = panelMargin)
                             },
                             onText = { model.setText(id, it) },
                             onShape = { model.setShape(id, it) },
@@ -807,6 +848,7 @@ fun MindMapEditor(
             Row(
                 Modifier
                     .align(Alignment.TopStart)
+                    .onSizeChanged { titleSpace = it.height }
                     .padding(12.dp)
                     .background(colors.sheet.copy(alpha = 0.94f), RoundedCornerShape(Kajet.dimens.corner))
                     .border(1.dp, colors.line, RoundedCornerShape(Kajet.dimens.corner))
