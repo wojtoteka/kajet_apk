@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -81,6 +83,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -94,6 +97,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -238,7 +242,7 @@ fun MindMapEditor(
     val bodyStyle = Kajet.type.body
     val measureNode: (MindNode) -> Pair<Float, Float>? = measure@{ node ->
         if (node.text.isBlank()) return@measure null
-        val style = nodeTextStyle(bodyStyle, node, zoom = 1f, density = density, color = colors.text)
+        val style = nodeTextStyle(bodyStyle, node, density = density, color = colors.text)
         val natural = measurer.measure(node.text, style, softWrap = false).size.width.toFloat()
         MindMapSizes.measured(
             natural = natural,
@@ -1024,6 +1028,17 @@ private fun NodeOnBoard(
                     }
                 }
                 /*
+                  Hasło układamy raz, w rozmiarze 100%, a przybliżenie tylko
+                  skaluje gotowy napis.
+
+                  Wcześniej przy każdej klatce szczypania napis układał się od
+                  nowa, pismem w innym rozmiarze. Szerokości liter zaokrąglały
+                  się za każdym razem inaczej i wyraz z końca wiersza skakał
+                  w dół i z powrotem, aż mapa migotała pod palcami. Teraz
+                  wiersze łamią się tak samo przy każdym przybliżeniu.
+                */
+                .scaledFromMap(node.width, node.height, zoom)
+                /*
                   Wyściółka w jednostkach mapy, nie w dp - na każdym ekranie.
 
                   Rozmiar węzła liczy MindMapSizes (i serwer, i strona),
@@ -1033,16 +1048,14 @@ private fun NodeOnBoard(
                   mniej miejsca na hasło, niż przewidział rachunek. Wiersz,
                   który miał się zmieścić, schodził do następnego i znikał pod
                   krawędzią węzła - to dlatego bloczki od KajetAI trzeba było
-                  na tablecie rozciągać ręcznie. Przy oddalaniu wyściółka maleje
-                  razem z węzłem, inaczej zjada hasło.
+                  na tablecie rozciągać ręcznie.
                 */
                 .padding(
-                    horizontal = with(density) { (MindMapSizes.PAD_X / 2f * zoom).toDp() },
-                    vertical = with(density) { (MindMapSizes.PAD_Y / 2f * zoom).toDp() },
+                    horizontal = with(density) { (MindMapSizes.PAD_X / 2f).toDp() },
+                    vertical = with(density) { (MindMapSizes.PAD_Y / 2f).toDp() },
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            val style = nodeTextStyle(Kajet.type.body, node, zoom, density, colors.text)
             if (edited) {
                 /*
                   Pisanie od razu, bez trzeciego dotknięcia.
@@ -1058,20 +1071,27 @@ private fun NodeOnBoard(
                 var field by remember(node.id) {
                     mutableStateOf(TextFieldValue(node.text, TextRange(node.text.length)))
                 }
-                BasicTextField(
-                    value = field.copy(text = node.text),
-                    onValueChange = { next ->
-                        field = next
-                        if (next.text != node.text) onText(next.text)
-                    },
-                    textStyle = style,
-                    cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus),
-                )
+                // Pole jest skalowane razem z hasłem, więc kursor o stałej
+                // grubości w dp przy 400% byłby gruby jak litera. Gęstość
+                // podzielona przez przybliżenie trzyma go przy 2 dp na ekranie.
+                val fieldDensity = Density(density.density / zoom, density.fontScale)
+                CompositionLocalProvider(LocalDensity provides fieldDensity) {
+                    BasicTextField(
+                        value = field.copy(text = node.text),
+                        onValueChange = { next ->
+                            field = next
+                            if (next.text != node.text) onText(next.text)
+                        },
+                        textStyle = nodeTextStyle(Kajet.type.body, node, fieldDensity, colors.text),
+                        cursorBrush = SolidColor(colors.accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focus),
+                    )
+                }
                 LaunchedEffect(node.id) { runCatching { focus.requestFocus() } }
             } else {
+                val style = nodeTextStyle(Kajet.type.body, node, density, colors.text)
                 Text(
                     text = node.text.ifEmpty { if (node.ink.isEmpty()) words.tapTwiceToType else "" },
                     style = if (node.text.isEmpty()) style.copy(color = colors.muted) else style,
@@ -1502,26 +1522,45 @@ private fun BarTextAction(
 }
 
 /**
- * Pismo hasła w węźle przy danym przybliżeniu. Jedno miejsce i dla rysowania,
+ * Zawartość węzła układana w jednostkach mapy (jak przy 100%) i dopiero gotowa
+ * skalowana do [zoom]. Zmiana przybliżenia nie układa jej od nowa.
+ */
+private fun Modifier.scaledFromMap(width: Float, height: Float, zoom: Float): Modifier =
+    layout { measurable, _ ->
+        val placeable = measurable.measure(
+            Constraints.fixed(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)),
+        )
+        layout((width * zoom).roundToInt(), (height * zoom).roundToInt()) {
+            placeable.placeWithLayer(0, 0) {
+                scaleX = zoom
+                scaleY = zoom
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
+
+/**
+ * Pismo hasła w węźle, w jednostkach mapy. Jedno miejsce i dla rysowania,
  * i dla pomiaru - inaczej zmierzony rozmiar nie zgadzałby się z tym, co widać.
  */
 private fun nodeTextStyle(
     base: TextStyle,
     node: MindNode,
-    zoom: Float,
     density: Density,
     color: Color,
 ): TextStyle = base.copy(
     fontFamily = fontFamilyFor(node.font),
-    fontSize = with(density) { (node.fontSize * zoom).toSp() },
+    fontSize = with(density) { node.fontSize.toSp() },
+    // Szerokości liter bez zaokrąglania do pełnych pikseli. Pismo ma tu
+    // kilkanaście pikseli, a ogląda się je nawet w 400% - zaokrąglone
+    // odstępy byłoby wtedy widać jako krzywy skład.
+    textMotion = TextMotion.Animated,
     /*
       Wysokość wiersza w em, nie w stałych sp z kroju body.
 
-      `Kajet.type.body` ma lineHeight = 24.sp. copy() zostawia tę
-      wartość, a fontSize maleje z zoomem. Compose układa glify
-      w ramce 24.sp od góry, a węzeł przycina resztę - przy 77%
-      hasło siedzi już przy dolnej krawędzi, przy dalszym
-      oddalaniu znika. em trzyma 1.3× fontSize na każdym zoomie.
+      `Kajet.type.body` ma lineHeight = 24.sp. copy() zostawia tę wartość,
+      a pismo węzła ma swój rozmiar - wiersz musi iść za nim, inaczej hasło
+      siada przy dolnej krawędzi i węzeł je ucina.
     */
     lineHeight = MindMapSizes.LINE_RATIO.em,
     fontWeight = if (node.bold) FontWeight.SemiBold else FontWeight.Normal,
