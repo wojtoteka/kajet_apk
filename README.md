@@ -22,9 +22,13 @@ Odwrócony rysik i przycisk na boku rysika ścierają, cokolwiek jest wybrane na
 klawiatury działają Ctrl+Z / Ctrl+Y, Ctrl+C / X / V i Delete na zaznaczeniu.
 Pole tekstowe na kartce rośnie razem z tekstem, a notatka otwiera się tam, gdzie się ją zostawiło.
 Zaznaczenie lassem działa jak wycinek w Paincie: chwyta się je palcem albo rysikiem i przeciąga,
-także na sąsiednią stronę, a pasek na dole ma Wytnij, Kopiuj, Wklej i Usuń. Schowek jest jeden
-na całą aplikację (`StrokeClipboard`), więc kreski z jednej notatki wklejają się w drugiej i w rysunku
-w notatce tekstowej - na środku tego, co widać, od razu zaznaczone do przeciągnięcia.
+także na sąsiednią stronę, a pasek na dole ma Wytnij, Kopiuj, Wklej i Usuń. Lasso łapie nie tylko
+kreski, ale też zdjęcia, pola tekstowe i kształty - tą samą miarą: większość rzeczy w obrysie
+(`PageObjects`) - i każdy ruch całego zaznaczenia cofa się jednym krokiem (`SelectionChanges`).
+Schowek jest jeden na całą aplikację (`StrokeClipboard`), więc zaznaczenie z jednej notatki wkleja
+się w drugiej - zdjęcie razem z plikiem - a kreski także w rysunku w notatce tekstowej; zawsze na
+środku tego, co widać, od razu zaznaczone do przeciągnięcia. Usunąć da się stronę, którą się
+właśnie ogląda, nie tylko ostatnią.
 
 **Notatki tekstowe.** Pisze się jak w Wordzie: znaczników (`**`, `#`, `<span>`, płotów
 ```` ``` ````) nie widać nigdy, także pod kursorem, a Backspace i Enter nie potrafią ich

@@ -57,6 +57,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -113,6 +114,9 @@ import wojtoteka.ovh.kajet.core.text.pagesShort
 import wojtoteka.ovh.kajet.core.text.percentOf
 import wojtoteka.ovh.kajet.core.text.pointsOf
 import wojtoteka.ovh.kajet.core.text.selectedStrokes
+import wojtoteka.ovh.kajet.core.text.selectedItems
+import wojtoteka.ovh.kajet.core.text.removePageNumber
+import wojtoteka.ovh.kajet.core.text.clipboardItems
 import wojtoteka.ovh.kajet.core.text.strokeWidthOf
 import wojtoteka.ovh.kajet.editor.SaveState
 import wojtoteka.ovh.kajet.editor.NoteViewModel
@@ -141,7 +145,10 @@ fun HandwritingEditor(
     val tool by model.tool.collectAsStateWithLifecycle()
     val pens by model.pens.collectAsStateWithLifecycle()
     val selected by model.selected.collectAsStateWithLifecycle()
+    val selectedObjects by model.selectedObjects.collectAsStateWithLifecycle()
     val selectionPage by model.selectionPage.collectAsStateWithLifecycle()
+    // Ramka lassa: kreski albo zdjęcia, pola i kształty złapane obrysem.
+    val selecting = selected.isNotEmpty() || selectedObjects.isNotEmpty()
     val saveState by model.saveState.collectAsStateWithLifecycle()
     val canUndo by model.canUndo.collectAsStateWithLifecycle()
     val canRedo by model.canRedo.collectAsStateWithLifecycle()
@@ -238,7 +245,7 @@ fun HandwritingEditor(
                 settingsPanel = false
             }
 
-            selected.isNotEmpty() -> model.deselect()
+            selecting -> model.deselect()
             selectedShape != null -> model.selectShape(null)
             editedBox != null -> model.editTextBox(null)
             editedImage != null -> model.editImage(null)
@@ -326,15 +333,15 @@ fun HandwritingEditor(
             ctrl && event.key == Key.Z && canEdit -> if (event.isShiftPressed) model.redo() else model.undo()
             ctrl && event.key == Key.Y && canEdit -> model.redo()
             ctrl && event.key == Key.S -> model.saveNow()
-            ctrl && event.key == Key.C && selected.isNotEmpty() -> model.copySelection()
-            ctrl && event.key == Key.X && selected.isNotEmpty() -> model.cutSelection()
-            ctrl && event.key == Key.V && canEdit && clipboard.isNotEmpty() -> onPaste()
+            ctrl && event.key == Key.C && selecting -> model.copySelection()
+            ctrl && event.key == Key.X && selecting -> model.cutSelection()
+            ctrl && event.key == Key.V && canEdit && !clipboard.isEmpty -> onPaste()
             !ctrl && (event.key == Key.Delete || event.key == Key.Backspace) && canEdit -> when {
-                selected.isNotEmpty() -> model.deleteSelection()
+                selecting -> model.deleteSelection()
                 selectedShape != null -> model.removeSelectedShape()
                 else -> return@handler false
             }
-            event.key == Key.Escape && (selected.isNotEmpty() || selectedShape != null) -> model.deselect()
+            event.key == Key.Escape && (selecting || selectedShape != null) -> model.deselect()
             else -> return@handler false
         }
         true
@@ -376,6 +383,11 @@ fun HandwritingEditor(
                   samo pole; pasek pisma na dole też zabiera swoje.
                 */
                 var canvasHeight by remember { mutableFloatStateOf(0f) }
+
+                // Przesunięcie zaznaczenia w trakcie przeciągania. Kreski, zdjęcia
+                // i kształty przesuwa sama kartka; pola tekstowe leżą nad nią
+                // i jadą za ręką stąd. Dokument zmienia się dopiero po puszczeniu.
+                var dragShift by remember { mutableStateOf(Offset.Zero) }
                 val typedBox = editedBox?.let { model.currentTextBox() }
                 val density = LocalDensity.current
                 LaunchedEffect(editedBox, canvasHeight, typedBox?.second?.height) {
@@ -425,11 +437,18 @@ fun HandwritingEditor(
                                     model.selectWithLasso(page, polygon)
                                 }
 
-                                override fun selectionDropped(dx: Float, dy: Float): Boolean =
-                                    model.moveSelection(dx, dy)
+                                override fun selectionDropped(dx: Float, dy: Float): Boolean {
+                                    val moved = model.moveSelection(dx, dy)
+                                    dragShift = Offset.Zero
+                                    return moved
+                                }
+
+                                override fun selectionDragging(dx: Float, dy: Float) {
+                                    dragShift = Offset(dx, dy)
+                                }
 
                                 override fun selectionCleared() {
-                                    model.deselectStrokes()
+                                    model.deselectLasso()
                                 }
 
                                 override fun viewChanged(x: Float, y: Float, scale: Float) {
@@ -439,11 +458,16 @@ fun HandwritingEditor(
                                     viewRemembered = true
                                 }
 
+                                // Stuknięcie w jedną rzecz poza ramką odkłada ramkę
+                                // lassa - inaczej pole albo zdjęcie ruszałoby się
+                                // i osobno, i razem z zaznaczeniem.
                                 override fun imageTapped(page: Int, id: String) {
+                                    model.deselectLasso()
                                     model.editImage(id)
                                 }
 
                                 override fun textTapped(page: Int, id: String) {
+                                    model.deselectLasso()
                                     model.editTextBox(id)
                                 }
 
@@ -452,7 +476,7 @@ fun HandwritingEditor(
                                     model.editImage(null)
                                     model.selectShape(null)
                                     // Stuknięcie obok ramki odkłada zaznaczenie, jak w Paincie.
-                                    model.deselectStrokes()
+                                    model.deselectLasso()
                                 }
 
                                 override fun shapeDrawn(page: Int, shape: ShapeElement) {
@@ -460,6 +484,7 @@ fun HandwritingEditor(
                                 }
 
                                 override fun shapeTapped(page: Int, id: String?) {
+                                    model.deselectLasso()
                                     model.selectShape(id)
                                 }
                             }
@@ -495,6 +520,7 @@ fun HandwritingEditor(
                         view.shapeSquareLocked = squareShapes
                         view.fingerDraws = fingerDraws
                         view.selected = selected
+                        view.selectedObjects = selectedObjects
                         view.selectionPage = selectionPage
                         view.paperColor = colors.sheet.toArgb()
                         view.ruleColor = colors.pageRule.toArgb()
@@ -508,6 +534,9 @@ fun HandwritingEditor(
                     offsetX = offsetX,
                     offsetY = offsetY,
                     zoom = zoom,
+                    moving = if (dragShift == Offset.Zero) emptySet() else selectedObjects,
+                    movingPage = selectionPage,
+                    shift = dragShift,
                     edited = editedBox,
                     onEdit = model::editTextBox,
                     onChange = { page, box, toHistory -> model.updateTextBox(page, box, toHistory) },
@@ -563,10 +592,12 @@ fun HandwritingEditor(
             // ale tylko przy narzędziu zaznaczania, żeby nie wisiał nad
             // kartką przy zwykłym pisaniu. W notatce tylko do odczytu wkleić
             // się nie da, więc sam schowek nie ma tu czego pokazywać.
-            if (selected.isNotEmpty() || (tool == EditorTool.LASSO && clipboard.isNotEmpty() && !readOnly)) {
+            if (selecting || (tool == EditorTool.LASSO && !clipboard.isEmpty && !readOnly)) {
                 SelectionPanel(
-                    count = selected.size,
+                    count = selected.size + selectedObjects.size,
                     clipboardCount = clipboard.size,
+                    onlyStrokes = selectedObjects.isEmpty(),
+                    clipboardOnlyStrokes = clipboard.onlyStrokes,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(16.dp),
@@ -632,16 +663,21 @@ fun HandwritingEditor(
             }
 
             if (settingsPanel) {
+                // Strona na środku ekranu - ta, którą się właśnie ogląda. Dawniej
+                // dało się usunąć tylko ostatnią: pustą kartkę w środku zeszytu
+                // trzeba było zostawić albo wycinać wszystko za nią.
+                val pageInView = visibleSpot().first
                 NoteSettingsPanel(
                     background = handwriting?.background ?: PageBackground.LINED,
                     mode = handwriting?.pageMode ?: PageMode.A4,
                     pageCount = handwriting?.pages?.size ?: 1,
+                    pageInView = pageInView,
                     fingerDraws = fingerDraws,
                     onBackground = model::setBackground,
                     onMode = model::setPageMode,
                     onFinger = model::toggleFinger,
                     onAddPage = model::addPage,
-                    onRemovePage = model::removeLastPage,
+                    onRemovePage = { model.removePage(pageInView) },
                     onFitWidth = { canvas.value?.fitWidth() },
                     onClose = { settingsPanel = false },
                     modifier = panelModifier,
@@ -1275,6 +1311,9 @@ internal fun SelectionPanel(
     onDeselect: () -> Unit,
     onClearClipboard: () -> Unit,
     canEdit: Boolean = true,
+    /** Zaznaczone same kreski - inaczej licznik mówi o elementach (zdjęcie, pole, kształt). */
+    onlyStrokes: Boolean = true,
+    clipboardOnlyStrokes: Boolean = true,
 ) {
     val words = LocalStrings.current
     val shape = RoundedCornerShape(Kajet.dimens.corner)
@@ -1294,7 +1333,12 @@ internal fun SelectionPanel(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = if (selecting) words.selectedStrokes(count) else words.clipboardStrokes(clipboardCount),
+            text = when {
+                selecting && onlyStrokes -> words.selectedStrokes(count)
+                selecting -> words.selectedItems(count)
+                clipboardOnlyStrokes -> words.clipboardStrokes(clipboardCount)
+                else -> words.clipboardItems(clipboardCount)
+            },
             style = Kajet.type.label,
             color = Kajet.colors.text,
             modifier = Modifier.padding(end = 8.dp),
@@ -1907,6 +1951,8 @@ private fun NoteSettingsPanel(
     background: PageBackground,
     mode: PageMode,
     pageCount: Int,
+    /** Strona widoczna na ekranie (od zera) - tę usuwa przycisk. */
+    pageInView: Int,
     fingerDraws: Boolean,
     onBackground: (PageBackground) -> Unit,
     onMode: (PageMode) -> Unit,
@@ -1964,7 +2010,7 @@ private fun NoteSettingsPanel(
             SecondaryButton(words.addPage, onAddPage, icon = KajetIcons.AddPage)
             if (pageCount > 1) {
                 SecondaryButton(
-                    text = words.removeLastPage,
+                    text = words.removePageNumber(pageInView + 1),
                     onClick = onRemovePage,
                     icon = KajetIcons.Bin,
                     color = Kajet.colors.danger,

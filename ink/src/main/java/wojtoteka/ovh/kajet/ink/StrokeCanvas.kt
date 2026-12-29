@@ -26,6 +26,7 @@ import android.graphics.RectF
 import wojtoteka.ovh.kajet.core.model.ImageElement
 import wojtoteka.ovh.kajet.core.model.InkStroke
 import wojtoteka.ovh.kajet.core.model.PageBackground
+import wojtoteka.ovh.kajet.core.model.Rect
 import wojtoteka.ovh.kajet.core.model.ShapeElement
 import wojtoteka.ovh.kajet.core.model.TextBoxElement
 import kotlin.math.abs
@@ -56,6 +57,14 @@ interface CanvasListener {
      * do tego, co ma, zamiast czekać na nowe strony.
      */
     fun selectionDropped(dx: Float, dy: Float): Boolean
+
+    /**
+     * Zaznaczenie w drodze: przesunięte o ([dx], [dy]) od miejsca chwytu.
+     * Kreski, zdjęcia i kształty przesuwa sama kartka; pola tekstowe leżą
+     * nad nią w Compose i muszą jechać za ręką same. (0, 0) - chwyt
+     * przerwany, wszystko wraca na miejsce.
+     */
+    fun selectionDragging(dx: Float, dy: Float) = Unit
 
     /** Nowy obrys lassem zaczęty poza zaznaczeniem - poprzednie przestaje obowiązywać. */
     fun selectionCleared() = Unit
@@ -123,7 +132,20 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
             field = value
             invalidate()
         }
+
+    /**
+     * Zdjęcia, pola tekstowe i kształty złapane lassem razem z kreskami -
+     * po id, bo leżą w [pages]. Strona ta sama co kresek: [selectionPage].
+     */
+    var selectedObjects: Set<String> = emptySet()
+        set(value) {
+            field = value
+            invalidate()
+        }
     var selectionPage: Int = -1
+
+    private val hasSelection: Boolean
+        get() = selected.isNotEmpty() || selectedObjects.isNotEmpty()
 
     /** Bitmapy załączników. Kartka rysuje zdjęcia POD atramentem. */
     var imageBitmaps: Map<String, Bitmap> = emptyMap()
@@ -486,7 +508,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         }
 
         if (lasso.size >= 4) drawLasso(canvas)
-        if (selected.isNotEmpty()) drawSelectionFrame(canvas)
+        if (hasSelection) drawSelectionFrame(canvas)
         if (!eraserX.isNaN()) drawEraserCircle(canvas)
     }
 
@@ -503,13 +525,17 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         drawBackground(canvas, page, left, topY)
 
         // Zdjęcia leżą pod atramentem: po wklejonym obrazku da się pisać.
+        // Złapane lassem jadą za ręką, tak jak kreski.
+        val dragging = page.index == selectionPage && draggedIds.isNotEmpty()
         for (image in page.images) {
             val bitmap = imageBitmaps[image.asset] ?: continue
+            val shiftX = if (dragging && image.id in draggedIds) dragX else 0f
+            val shiftY = if (dragging && image.id in draggedIds) dragY else 0f
             imageDst.set(
-                left + image.x * zoom,
-                topY + image.y * zoom,
-                left + (image.x + image.width) * zoom,
-                topY + (image.y + image.height) * zoom,
+                left + (image.x + shiftX) * zoom,
+                topY + (image.y + shiftY) * zoom,
+                left + (image.x + shiftX + image.width) * zoom,
+                topY + (image.y + shiftY + image.height) * zoom,
             )
             canvas.drawBitmap(bitmap, null, imageDst, imagePaint)
         }
@@ -523,7 +549,15 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         if (page.shapes.isNotEmpty() || drafted != null) {
             canvas.save()
             canvas.concat(pageMatrix)
-            shapePainter.draw(canvas, page.shapes)
+            if (dragging && page.shapes.any { it.id in draggedIds }) {
+                shapePainter.draw(canvas, page.shapes.filterNot { it.id in draggedIds })
+                canvas.save()
+                canvas.translate(dragX, dragY)
+                shapePainter.draw(canvas, page.shapes.filter { it.id in draggedIds })
+                canvas.restore()
+            } else {
+                shapePainter.draw(canvas, page.shapes)
+            }
             drafted?.let { shapePainter.draw(canvas, it) }
             canvas.restore()
         }
@@ -672,9 +706,9 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
     }
 
     private fun drawSelectionFrame(canvas: Canvas) {
-        val box = Strokes.bounds(selected) ?: return
         // Zaznaczenie ze strony, której już nie ma, nie ma czego obrysować.
         if (selectionPage !in pages.indices) return
+        val box = selectionBounds() ?: return
         val top = topEdge(selectionPage.coerceAtLeast(0))
         val viewLeft = (box.left + dragX - offsetX) * zoom
         val viewTop = (box.top + dragY + top - offsetY) * zoom
@@ -912,7 +946,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
             tool == EditorTool.LASSO -> {
                 drawingPointerId = id
                 val reach = if (stylus) SELECTION_REACH else fingerGrabReach()
-                if (selected.isNotEmpty() && inSelection(docX, docY, reach)) {
+                if (hasSelection && inSelection(docX, docY, reach)) {
                     grabSelection(docX, docY)
                 } else {
                     lasso.clear()
@@ -920,8 +954,9 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
                     lasso += docY
                     // Pasek zaznaczenia pod spodem ma zniknąć razem z ramką,
                     // a nie wycinać czy usuwać kresek, których już nie widać.
-                    if (selected.isNotEmpty()) listener?.selectionCleared()
+                    if (hasSelection) listener?.selectionCleared()
                     selected = emptyList()
+                    selectedObjects = emptySet()
                 }
             }
 
@@ -983,6 +1018,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
                     dragY += docY - lastY
                     lastX = docX
                     lastY = docY
+                    if (selectedObjects.isNotEmpty()) listener?.selectionDragging(dragX, dragY)
                     invalidate()
                 }
 
@@ -1239,6 +1275,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         if (movingSelection) {
             movingSelection = false
             clearDrag()
+            listener?.selectionDragging(0f, 0f)
         }
         lasso.clear()
         dropFingers()
@@ -1277,6 +1314,7 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
         dragDropped = false
         draggedIds.clear()
         selected.mapTo(draggedIds) { it.id }
+        draggedIds += selectedObjects
         rebuildStrokes()
     }
 
@@ -1483,10 +1521,24 @@ class StrokeCanvas(context: Context) : FrameLayout(context) {
      * [reach] w jednostkach kartki.
      */
     private fun inSelection(docX: Float, docY: Float, reach: Float): Boolean {
-        if (selected.isEmpty() || selectionPage !in pages.indices) return false
-        val box = Strokes.bounds(selected) ?: return false
+        if (!hasSelection || selectionPage !in pages.indices) return false
+        val box = selectionBounds() ?: return false
         val top = topEdge(selectionPage)
         return box.expanded(reach).contains(docX, docY - top)
+    }
+
+    /**
+     * Ramka całego zaznaczenia w układzie jego strony: kreski razem ze
+     * zdjęciami, polami i kształtami złapanymi tym samym obrysem.
+     */
+    private fun selectionBounds(): Rect? {
+        val page = pages.getOrNull(selectionPage)
+        val objects = if (page == null || selectedObjects.isEmpty()) {
+            emptyList()
+        } else {
+            PageObjects.bounds(page.images, page.texts, page.shapes, selectedObjects)
+        }
+        return PageObjects.union(listOfNotNull(Strokes.bounds(selected)) + objects)
     }
 
     /*

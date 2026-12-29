@@ -105,6 +105,22 @@ class NoteTitlesTest {
     }
 
     @Test
+    fun `tabelka nie jest tytulem`() {
+        // Tabelka wstawiona z paska: nagłówek „Kolumna", kursor w nim, autozapis
+        // od razu. Tytułem zostawało „| Kolumna | Kolumna |".
+        val wstawiona = "| Kolumna | Kolumna |\n| --- | --- |\n|  |  |"
+        assertThat(NoteTitles.fromMarkdown(wstawiona)).isNull()
+        assertThat(NoteTitles.fromMarkdown("$wstawiona\nPlan lekcji na wtorek\n"))
+            .isEqualTo("Plan lekcji na wtorek")
+        // Ułożenie akapitu wokół wiersza tabelki niczego nie zmienia.
+        assertThat(NoteTitles.fromMarkdown("<p style=\"text-align:center\">| a | b |</p>\nZa tabelką\n"))
+            .isEqualTo("Za tabelką")
+        // Kreska w środku zdania to jeszcze nie tabelka.
+        assertThat(NoteTitles.fromMarkdown("Ala | Ola i reszta klasy\n"))
+            .isEqualTo("Ala | Ola i reszta klasy")
+    }
+
+    @Test
     fun `pomija linie pozioma`() {
         assertThat(NoteTitles.fromMarkdown("---\nTreść pod linią")).isEqualTo("Treść pod linią")
     }
@@ -165,5 +181,14 @@ class NoteTitlesTest {
         assertThat(NoteTitles.isPlaceholder("")).isTrue()
         assertThat(NoteTitles.isPlaceholder("   ")).isTrue()
         assertThat(NoteTitles.isPlaceholder("Lista zakupów")).isFalse()
+    }
+
+    @Test
+    fun `tytul z wiersza tabelki liczy sie jak podstawiony`() {
+        // Notatki nazwane tak przez starą podpowiedź naprawiają się przy
+        // najbliższym zapisie - tak samo na serwerze (titleIsOwn).
+        assertThat(NoteTitles.isPlaceholder("| Kolumna | Kolumna |")).isTrue()
+        assertThat(NoteTitles.isPlaceholder("|Imię|Wiek|")).isTrue()
+        assertThat(NoteTitles.isPlaceholder("Ala | Ola")).isFalse()
     }
 }

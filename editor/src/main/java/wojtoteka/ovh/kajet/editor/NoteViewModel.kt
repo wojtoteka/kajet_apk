@@ -424,7 +424,13 @@ open class NoteViewModel(
         if (!NoteTitles.isPlaceholder(document.title)) return document
         val suggested = document.text?.let { NoteTitles.fromMarkdown(it.markdown) }
             ?: document.mindMap?.let { NoteTitles.fromMindMap(it.nodes) }
-        return if (suggested.isNullOrBlank()) document else document.copy(title = suggested)
+        return when {
+            !suggested.isNullOrBlank() -> document.copy(title = suggested)
+            // Stara podpowiedź z tabelki („| Kolumna | Kolumna |"), a poza
+            // tabelką nie ma jeszcze zdania: lepiej „Bez tytułu" niż kreski.
+            NoteTitles.isTableRow(document.title) -> document.copy(title = words.untitled)
+            else -> document
+        }
     }
 
     // --- Asystent KajetAI ---

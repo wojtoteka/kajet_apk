@@ -440,7 +440,6 @@ interface Strings {
     val pagesLabel: String
     val onePage: String
     val addPage: String
-    val removeLastPage: String
     val fingerLabel: String
     val palmRejectionAbout: String
     val fitWidth: String
@@ -1027,6 +1026,26 @@ fun Strings.selectedStrokes(count: Int): String = if (english) {
     "Zaznaczono $count $noun"
 }
 
+/**
+ * Zaznaczenie z czymś więcej niż kreski - zdjęciem, polem, kształtem:
+ * „Zaznaczono 4 elementy".
+ */
+fun Strings.selectedItems(count: Int): String = if (english) {
+    if (count == 1) "1 item selected" else "$count items selected"
+} else {
+    "Zaznaczono $count ${itemNoun(count)}"
+}
+
+/** Schowek z czymś więcej niż kreski: „W schowku: 4 elementy". */
+fun Strings.clipboardItems(count: Int): String = if (english) {
+    if (count == 1) "1 item on the clipboard" else "$count items on the clipboard"
+} else {
+    "W schowku: $count ${itemNoun(count)}"
+}
+
+/** Przycisk w panelu notatki: usuwa stronę widoczną na ekranie. */
+fun Strings.removePageNumber(number: Int): String = if (english) "Delete page $number" else "Usuń stronę $number"
+
 /** Kreski czekające w schowku na wklejenie: „W schowku: 3 kreski". */
 fun Strings.clipboardStrokes(count: Int): String = if (english) {
     if (count == 1) "1 stroke on the clipboard" else "$count strokes on the clipboard"
@@ -1159,6 +1178,13 @@ private fun strokeNoun(count: Int): String = when {
     count == 1 -> "kreska"
     count % 10 in 2..4 && count % 100 !in 12..14 -> "kreski"
     else -> "kresek"
+}
+
+/** „1 element", „2 elementy", „5 elementów" - w mianowniku i bierniku tak samo. */
+private fun itemNoun(count: Int): String = when {
+    count == 1 -> "element"
+    count % 10 in 2..4 && count % 100 !in 12..14 -> "elementy"
+    else -> "elementów"
 }
 
 /** To samo dla stron: „2 strony", ale „5 stron". */
@@ -2002,7 +2028,6 @@ object PolishStrings : Strings {
     override val pagesLabel = "Strony"
     override val onePage = "Notatka ma jedną stronę."
     override val addPage = "Dodaj"
-    override val removeLastPage = "Usuń ostatnią"
     override val fingerLabel = "Palec"
     override val palmRejectionAbout = "Kiedy rysik dotyka ekranu, dłoń nie rysuje. Dzieje się tak " +
         "niezależnie od ustawienia obok."
@@ -2814,7 +2839,6 @@ object EnglishStrings : Strings {
     override val pagesLabel = "Pages"
     override val onePage = "This note has one page."
     override val addPage = "Add one"
-    override val removeLastPage = "Delete the last one"
     override val fingerLabel = "Finger"
     override val palmRejectionAbout = "While the stylus is on the screen, your palm never draws. This always applies."
     override val fitWidth = "Fit to width"

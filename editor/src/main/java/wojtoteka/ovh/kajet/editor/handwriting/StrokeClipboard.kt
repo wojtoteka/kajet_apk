@@ -3,8 +3,12 @@ package wojtoteka.ovh.kajet.editor.handwriting
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import wojtoteka.ovh.kajet.core.model.ImageElement
 import wojtoteka.ovh.kajet.core.model.InkStroke
 import wojtoteka.ovh.kajet.core.model.Rect
+import wojtoteka.ovh.kajet.core.model.ShapeElement
+import wojtoteka.ovh.kajet.core.model.TextBoxElement
+import wojtoteka.ovh.kajet.ink.PageObjects
 import wojtoteka.ovh.kajet.ink.Strokes
 import java.util.UUID
 import kotlin.math.abs
@@ -17,21 +21,70 @@ import kotlin.math.abs
   kartki, z której przyszły - miejsce wklejenia i tak liczy się od nowa.
   Żyje tyle, co proces. Z systemowym schowkiem nie ma nic wspólnego: kreska
   to nie tekst i żadna inna aplikacja nie umiałaby jej wkleić.
+
+  Obok kresek leży to, co lasso złapało razem z nimi: zdjęcia, pola tekstowe
+  i kształty. Zdjęcie jedzie z zawartością pliku - wycięte i wklejone w innej
+  notatce nie może wskazywać pliku, który notatka źródłowa skasuje przy
+  zamknięciu jako nieużywany. Okno rysunku w notatce tekstowej zna tylko
+  kreski ([strokes]) i resztę pomija.
 */
 object StrokeClipboard {
+
+    private val _clip = MutableStateFlow(Clip())
+    val clip: StateFlow<Clip> = _clip.asStateFlow()
 
     private val _strokes = MutableStateFlow<List<InkStroke>>(emptyList())
     val strokes: StateFlow<List<InkStroke>> = _strokes.asStateFlow()
 
     /** Kładzie [strokes] do schowka w miejsce tego, co w nim było. Pusta lista nie czyści. */
     fun put(strokes: List<InkStroke>) {
-        val kept = strokes.filter { it.pointCount > 0 }
-        if (kept.isNotEmpty()) _strokes.value = kept
+        put(Clip(strokes = strokes))
+    }
+
+    /**
+     * Kładzie [clip] w miejsce tego, co było. Pusty nie czyści. Zwraca to, co
+     * naprawdę leży teraz w schowku (bez kresek bez punktów), albo null.
+     */
+    fun put(clip: Clip): Clip? {
+        val kept = clip.copy(strokes = clip.strokes.filter { it.pointCount > 0 })
+        if (kept.isEmpty) return null
+        _clip.value = kept
+        _strokes.value = kept.strokes
+        return kept
+    }
+
+    /**
+     * Dokłada pliki zdjęć wczytane po skopiowaniu - o ile w schowku leży
+     * jeszcze [clip], a nie coś skopiowanego w międzyczasie.
+     */
+    fun addImageData(clip: Clip, data: Map<String, ByteArray>) {
+        if (data.isEmpty() || _clip.value !== clip) return
+        _clip.value = clip.copy(imageData = clip.imageData + data)
     }
 
     fun clear() {
+        _clip.value = Clip()
         _strokes.value = emptyList()
     }
+}
+
+/**
+ * Zawartość schowka: kreski i rzeczy złapane z nimi lassem, w układzie
+ * kartki, z której przyszły.
+ */
+data class Clip(
+    val strokes: List<InkStroke> = emptyList(),
+    val images: List<ImageElement> = emptyList(),
+    val texts: List<TextBoxElement> = emptyList(),
+    val shapes: List<ShapeElement> = emptyList(),
+    /** Zawartość plików zdjęć: nazwa pliku ([ImageElement.asset]) -> bajty. */
+    val imageData: Map<String, ByteArray> = emptyMap(),
+    /** Notatka, przy której leżą pliki zdjęć - gdy zawartość nie zdążyła się wczytać. */
+    val imagesFrom: String? = null,
+) {
+    val size: Int get() = strokes.size + images.size + texts.size + shapes.size
+    val isEmpty: Boolean get() = size == 0
+    val onlyStrokes: Boolean get() = images.isEmpty() && texts.isEmpty() && shapes.isEmpty()
 }
 
 /** Rozmiar kartki - tyle, ile trzeba do ułożenia na niej kresek. */
@@ -67,6 +120,32 @@ internal object StrokePlacement {
     }
 
     /**
+     * Kopie wszystkiego z [clip] ze świeżymi id, środkiem całości w punkcie
+     * ([centerX], [centerY]) kartki [sheet] - jak [pasted] dla samych kresek.
+     * Zdjęcia zachowują nazwę pliku ze schowka; nowy plik zakłada model.
+     */
+    fun pasted(
+        clip: Clip,
+        centerX: Float,
+        centerY: Float,
+        sheet: Sheet,
+        newId: () -> String = { UUID.randomUUID().toString() },
+    ): Clip {
+        val drawn = clip.copy(strokes = clip.strokes.filter { it.pointCount > 0 })
+        val box = outline(drawn) ?: return Clip()
+        val dx = onSheet(box.left, box.right, centerX - box.width / 2f, sheet.width)
+        val dy = onSheet(box.top, box.bottom, centerY - box.height / 2f, sheet.height)
+        return Clip(
+            strokes = drawn.strokes.map { it.translated(dx, dy).copy(id = newId()) },
+            images = drawn.images.map { it.copy(id = newId(), x = it.x + dx, y = it.y + dy) },
+            texts = drawn.texts.map { it.copy(id = newId(), x = it.x + dx, y = it.y + dy) },
+            shapes = drawn.shapes.map { it.copy(id = newId(), x = it.x + dx, y = it.y + dy) },
+            imageData = drawn.imageData,
+            imagesFrom = drawn.imagesFrom,
+        )
+    }
+
+    /**
      * Gdzie ląduje zaznaczenie puszczone po przeciągnięciu: strona i przesunięcie
      * do jej układu.
      *
@@ -76,8 +155,11 @@ internal object StrokePlacement {
      * na niej mieści: kreska wyciągnięta na biurko znika z ekranu (kartka ją
      * przycina), a w pliku i na wydruku dalej by była.
      */
-    fun landing(strokes: List<InkStroke>, page: Int, sheets: List<Sheet>, gap: Float): Landing {
-        val box = outline(strokes)
+    fun landing(strokes: List<InkStroke>, page: Int, sheets: List<Sheet>, gap: Float): Landing =
+        landing(outline(strokes), page, sheets, gap)
+
+    /** [landing] dla zaznaczenia o obrysie [box] - kreski razem ze zdjęciami i polami. */
+    fun landing(box: Rect?, page: Int, sheets: List<Sheet>, gap: Float): Landing {
         if (box == null || page !in sheets.indices) return Landing(page, 0f, 0f)
 
         var target = page
@@ -115,6 +197,16 @@ internal object StrokePlacement {
         val box = Strokes.bounds(strokes) ?: return null
         val pad = (strokes.maxOfOrNull { it.size } ?: 0f) / 2f
         return box.expanded(pad)
+    }
+
+    /** Obrys całego schowka albo zaznaczenia: kreski z grubością i obiekty. */
+    fun outline(clip: Clip): Rect? {
+        val ids = HashSet<String>()
+        clip.images.mapTo(ids) { it.id }
+        clip.texts.mapTo(ids) { it.id }
+        clip.shapes.mapTo(ids) { it.id }
+        val objects = PageObjects.bounds(clip.images, clip.texts, clip.shapes, ids)
+        return PageObjects.union(listOfNotNull(outline(clip.strokes)) + objects)
     }
 
     /**
